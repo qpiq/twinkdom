@@ -6,31 +6,21 @@ export const TIERS: readonly Tier[] = ['cheap', 'mid', 'premium'];
 export type ItemKind = 'drink' | 'snack';
 
 export type ItemId =
-  | 'chuhi'
   | 'beer'
-  | 'gin_tonic'
-  | 'umeshu_soda'
-  | 'champagne'
+  | 'chuhai'
+  | 'sake'
   | 'whisky'
-  | 'edamame'
-  | 'karaage'
-  | 'gyoza'
-  | 'cheese_plate'
-  | 'parfait';
-
-/** Visual "family" used for speech-bubble hints (tier + family uniquely identify an item). */
-export type ItemFamily =
-  | 'highball'
-  | 'beer'
   | 'cocktail'
-  | 'plum'
-  | 'bubbly'
-  | 'spirit'
-  | 'beans'
-  | 'fried'
-  | 'dumpling'
-  | 'platter'
-  | 'sweet';
+  | 'champagne'
+  | 'dom_perignon'
+  | 'edamame'
+  | 'chips'
+  | 'sweets'
+  | 'ramen'
+  | 'sushi';
+
+/** Visual "family" used for speech-bubble hints (one per item). */
+export type ItemFamily = ItemId;
 
 export interface CatalogItem {
   id: ItemId;
@@ -47,18 +37,24 @@ export interface CatalogItem {
   perishable: boolean;
 }
 
+const item = (id: ItemId, name: string, jpName: string, kind: ItemKind, tier: Tier, unitCost: number, price: number): CatalogItem => ({
+  id, name, jpName, kind, tier, family: id, unitCost, price, perishable: kind === 'snack',
+});
+
+/** Listed cheap -> expensive within each kind (UI order follows this). */
 export const ITEMS: Readonly<Record<ItemId, CatalogItem>> = {
-  chuhi: { id: 'chuhi', name: 'Chu-Hi Highball', jpName: 'チューハイ', kind: 'drink', tier: 'cheap', family: 'highball', unitCost: 150, price: 800, perishable: false },
-  beer: { id: 'beer', name: 'Draft Beer', jpName: '生ビール', kind: 'drink', tier: 'cheap', family: 'beer', unitCost: 200, price: 900, perishable: false },
-  gin_tonic: { id: 'gin_tonic', name: 'Craft Gin & Tonic', jpName: 'ジントニック', kind: 'drink', tier: 'mid', family: 'cocktail', unitCost: 350, price: 1200, perishable: false },
-  umeshu_soda: { id: 'umeshu_soda', name: 'Umeshu Soda', jpName: '梅酒ソーダ', kind: 'drink', tier: 'mid', family: 'plum', unitCost: 300, price: 1000, perishable: false },
-  champagne: { id: 'champagne', name: 'Sparkling Rosé Champagne', jpName: 'シャンパン', kind: 'drink', tier: 'premium', family: 'bubbly', unitCost: 2500, price: 9000, perishable: false },
-  whisky: { id: 'whisky', name: 'Vintage Whisky', jpName: 'ヴィンテージウイスキー', kind: 'drink', tier: 'premium', family: 'spirit', unitCost: 1400, price: 4500, perishable: false },
-  edamame: { id: 'edamame', name: 'Edamame', jpName: '枝豆', kind: 'snack', tier: 'cheap', family: 'beans', unitCost: 80, price: 500, perishable: true },
-  karaage: { id: 'karaage', name: 'Karaage', jpName: '唐揚げ', kind: 'snack', tier: 'cheap', family: 'fried', unitCost: 180, price: 800, perishable: true },
-  gyoza: { id: 'gyoza', name: 'Gyoza Platter', jpName: '餃子', kind: 'snack', tier: 'mid', family: 'dumpling', unitCost: 250, price: 900, perishable: true },
-  cheese_plate: { id: 'cheese_plate', name: 'Cheese Plate', jpName: 'チーズ盛り', kind: 'snack', tier: 'mid', family: 'platter', unitCost: 450, price: 1400, perishable: true },
-  parfait: { id: 'parfait', name: 'Luxury Fruit Parfait', jpName: 'フルーツパフェ', kind: 'snack', tier: 'premium', family: 'sweet', unitCost: 900, price: 2800, perishable: true },
+  beer: item('beer', 'Draft Beer', '生ビール', 'drink', 'cheap', 150, 600),
+  chuhai: item('chuhai', 'Chuhai', 'チューハイ', 'drink', 'cheap', 180, 700),
+  sake: item('sake', 'Sake', '日本酒', 'drink', 'cheap', 250, 900),
+  whisky: item('whisky', 'Whisky', 'ウイスキー', 'drink', 'mid', 450, 1500),
+  cocktail: item('cocktail', 'Cocktail', 'カクテル', 'drink', 'mid', 550, 1800),
+  champagne: item('champagne', 'Champagne', 'シャンパン', 'drink', 'premium', 2500, 8000),
+  dom_perignon: item('dom_perignon', 'Dom Pérignon', 'ドンペリ', 'drink', 'premium', 7000, 20000),
+  edamame: item('edamame', 'Edamame', '枝豆', 'snack', 'cheap', 80, 400),
+  chips: item('chips', 'Chips', 'ポテチ', 'snack', 'cheap', 100, 500),
+  sweets: item('sweets', 'Sweets', 'スイーツ', 'snack', 'mid', 250, 900),
+  ramen: item('ramen', 'Ramen', 'ラーメン', 'snack', 'mid', 380, 1300),
+  sushi: item('sushi', 'Sushi', '寿司', 'snack', 'premium', 1100, 3500),
 };
 
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
@@ -85,6 +81,8 @@ export interface Archetype {
   tipRate: number;
   /** Probability the order includes a snack. */
   snackChance: number;
+  /** Probability the guest wants a karaoke session (they leave if the bar has no machine). */
+  karaokeChance: number;
   /** Weighted drink preferences; filtered by what the bar tier can sell. */
   drinks: Partial<Record<ItemId, number>>;
   snacks: Partial<Record<ItemId, number>>;
@@ -97,38 +95,38 @@ export interface Archetype {
 export const ARCHETYPES: Readonly<Record<ArchetypeId, Archetype>> = {
   salaryman: {
     id: 'salaryman', name: 'Salaryman after work', lookTags: ['suit', 'loosened-tie', 'short-hair', 'tired-smile'], moodCue: '💼',
-    baseWeight: 3, patienceSec: 12, tipRate: 0.05, snackChance: 0.6,
-    drinks: { beer: 3, chuhi: 2, whisky: 1 }, snacks: { edamame: 2, karaage: 2, gyoza: 1 },
+    baseWeight: 3, patienceSec: 12, tipRate: 0.05, snackChance: 0.6, karaokeChance: 0.12,
+    drinks: { beer: 3, chuhai: 2, sake: 2, whisky: 1 }, snacks: { edamame: 2, chips: 1, ramen: 2 },
     charmAffinity: 0.6, vipAffinity: 0.2,
   },
   clubber: {
     id: 'clubber', name: 'Trendy Shinjuku clubber', lookTags: ['bleached-hair', 'mesh-top', 'earrings', 'glitter'], moodCue: '🪩',
-    baseWeight: 2.5, patienceSec: 9, tipRate: 0.08, snackChance: 0.25,
-    drinks: { gin_tonic: 3, chuhi: 2, umeshu_soda: 1, champagne: 0.5 }, snacks: { edamame: 1, cheese_plate: 1 },
+    baseWeight: 2.5, patienceSec: 9, tipRate: 0.08, snackChance: 0.3, karaokeChance: 0.1,
+    drinks: { cocktail: 3, chuhai: 2, beer: 1, champagne: 0.6 }, snacks: { chips: 1, sweets: 1 },
     charmAffinity: 1.4, vipAffinity: 0,
   },
   bear: {
     id: 'bear', name: 'Muscle bear', lookTags: ['beard', 'tank-top', 'broad-shoulders', 'cap'], moodCue: '💪',
-    baseWeight: 2, patienceSec: 13, tipRate: 0.06, snackChance: 0.7,
-    drinks: { beer: 3, chuhi: 1, whisky: 1 }, snacks: { karaage: 3, gyoza: 2 },
+    baseWeight: 2, patienceSec: 13, tipRate: 0.06, snackChance: 0.7, karaokeChance: 0.05,
+    drinks: { beer: 3, sake: 1, chuhai: 1, whisky: 1 }, snacks: { ramen: 3, edamame: 1, chips: 1 },
     charmAffinity: 0.8, vipAffinity: 0.2,
   },
   twink: {
     id: 'twink', name: 'Stylish twink', lookTags: ['fluffy-hair', 'oversized-sweater', 'choker', 'sparkly-eyes'], moodCue: '✨',
-    baseWeight: 2.5, patienceSec: 10, tipRate: 0.1, snackChance: 0.5,
-    drinks: { umeshu_soda: 3, chuhi: 2, gin_tonic: 1, champagne: 1 }, snacks: { parfait: 2, edamame: 1, cheese_plate: 1 },
+    baseWeight: 2.5, patienceSec: 10, tipRate: 0.1, snackChance: 0.5, karaokeChance: 0.12,
+    drinks: { cocktail: 2, chuhai: 2, sake: 0.5, champagne: 1 }, snacks: { sweets: 3, chips: 1, sushi: 0.5 },
     charmAffinity: 1.5, vipAffinity: 0.1,
   },
   vip: {
     id: 'vip', name: 'Wealthy VIP', lookTags: ['tailored-blazer', 'slick-hair', 'watch', 'sunglasses'], moodCue: '💎',
-    baseWeight: 0.6, patienceSec: 14, tipRate: 0.2, snackChance: 0.6,
-    drinks: { champagne: 3, whisky: 2, gin_tonic: 1 }, snacks: { cheese_plate: 2, parfait: 2 },
+    baseWeight: 0.6, patienceSec: 14, tipRate: 0.2, snackChance: 0.6, karaokeChance: 0.06,
+    drinks: { champagne: 3, dom_perignon: 1.2, whisky: 2, cocktail: 1 }, snacks: { sushi: 3, sweets: 1 },
     charmAffinity: 0.2, vipAffinity: 1.5,
   },
   hungry: {
     id: 'hungry', name: 'Hungry late-night visitor', lookTags: ['hoodie', 'messy-hair', 'backpack', 'drooling'], moodCue: '🍜',
-    baseWeight: 1.5, patienceSec: 11, tipRate: 0.04, snackChance: 1,
-    drinks: { beer: 2, chuhi: 2, umeshu_soda: 1 }, snacks: { karaage: 2, gyoza: 2, edamame: 1, cheese_plate: 1 },
+    baseWeight: 1.5, patienceSec: 11, tipRate: 0.04, snackChance: 1, karaokeChance: 0.03,
+    drinks: { beer: 2, chuhai: 2, sake: 1 }, snacks: { ramen: 3, chips: 2, edamame: 1, sushi: 0.5 },
     charmAffinity: 0.5, vipAffinity: 0,
   },
 };

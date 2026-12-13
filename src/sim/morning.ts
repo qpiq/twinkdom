@@ -22,6 +22,7 @@ export function openBar(ctx: SimContext, slotId: string, rawName: unknown): BarS
     staffIds: [],
     hype: BALANCE.startingHype,
     openedDay: ctx.state.day,
+    hasKaraoke: false,
   };
   ctx.state.bars[bar.id] = bar;
   ctx.state.barOrder.push(bar.id);
@@ -33,6 +34,7 @@ export function openBar(ctx: SimContext, slotId: string, rawName: unknown): BarS
     ctx.state.fullOwnershipDay = ctx.state.day;
   }
   ctx.state.activeBarId ??= bar.id;
+  ctx.state.playerBarId ??= bar.id;
   return bar;
 }
 
@@ -135,6 +137,7 @@ export function assignStaff(ctx: SimContext, barId: string, staffId: string): Ac
   const staff = ctx.state.roster[staffId];
   if (!staff) return fail(`No staff "${staffId}" on the roster (hire them first)`);
   if (staff.assignedBarId === barId) return ok();
+  if (barId === ctx.state.playerBarId) return fail(`You work ${bar.name} alone — staff can only run your other bars`);
   const slots = BAR_TIERS[bar.tier].staffSlots;
   if (bar.staffIds.length >= slots) return fail(`${bar.name} only has ${slots} staff slot(s)`);
   detachStaff(ctx, staff);
@@ -142,4 +145,37 @@ export function assignStaff(ctx: SimContext, barId: string, staffId: string): Ac
   bar.staffIds.push(staffId);
   ctx.bus.emit('staffAssigned', { staffId, barId });
   return ok();
+}
+
+/** Choose the bar the player works (alone) tonight. Staff stationed there go back to the roster. */
+export function setPlayerBar(ctx: SimContext, barId: string): ActionResult {
+  const phaseErr = morningError(ctx);
+  if (phaseErr) return fail(phaseErr);
+  const bar = ctx.state.bars[barId];
+  if (!bar) return fail(`You don't own bar "${barId}"`);
+  if (ctx.state.playerBarId === barId) return ok();
+  for (const staffId of [...bar.staffIds]) {
+    const staff = ctx.state.roster[staffId];
+    if (!staff) continue;
+    detachStaff(ctx, staff);
+    ctx.bus.emit('staffAssigned', { staffId, barId: null });
+  }
+  ctx.state.playerBarId = barId;
+  ctx.state.activeBarId = barId;
+  ctx.bus.emit('playerBarChanged', { barId });
+  return ok();
+}
+
+export function buyKaraoke(ctx: SimContext, barId: string): ActionResult<{ cost: number }> {
+  const phaseErr = morningError(ctx);
+  if (phaseErr) return fail(phaseErr);
+  const bar = ctx.state.bars[barId];
+  if (!bar) return fail(`You don't own bar "${barId}"`);
+  if (bar.hasKaraoke) return fail(`${bar.name} already has karaoke`);
+  const cost = BALANCE.karaokeInstallCost;
+  if (ctx.state.cash < cost) return fail(`Not enough cash: need ¥${cost}, have ¥${ctx.state.cash}`);
+  ctx.state.cash -= cost;
+  bar.hasKaraoke = true;
+  ctx.bus.emit('karaokeInstalled', { barId, cost });
+  return ok({ cost });
 }

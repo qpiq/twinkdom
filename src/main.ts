@@ -1,7 +1,9 @@
 import './styles.css';
+import '@fontsource/lilita-one/index.css';
 import { AudioEngine } from './audio/AudioEngine';
 import { Loop } from './core/Loop';
 import { createGameApi } from './debug/gameApi';
+import { preloadPortraitArt } from './render/portraits';
 import { Stage } from './render/Stage';
 import { GameSim } from './sim/game';
 import { Hud } from './ui/Hud';
@@ -12,10 +14,13 @@ if (!canvas || !app) throw new Error('Missing #game-canvas / #app');
 
 const params = new URLSearchParams(window.location.search);
 if (params.has('gallery')) {
+  await preloadPortraitArt();
   const { showGallery } = await import('./debug/gallery');
   showGallery(app);
   throw new Error('gallery mode');
 }
+// Decode the hand-drawn portraits before the first frame so no procedural stand-ins flash.
+await preloadPortraitArt();
 const seed = Number(params.get('seed') ?? '') || 20261212;
 
 const sim = new GameSim(seed);
@@ -64,6 +69,7 @@ const loop = new Loop(
       audio: audio.status(),
       renderer: { calls: info.render.calls, triangles: info.render.triangles, geometries: info.memory.geometries, textures: info.memory.textures },
       canvas: { clientWidth: canvas.clientWidth, clientHeight: canvas.clientHeight, width: canvas.width, height: canvas.height, dpr: stage.renderer.getPixelRatio() },
+      street: stage.district.street.stats(),
     };
   },
 );

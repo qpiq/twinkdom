@@ -4,7 +4,7 @@ import type { ArchetypeId, ItemId } from './catalog';
 import type { MilestoneId, NightReport, RentReport } from './state';
 
 export type ServeActor = 'player' | 'staff';
-export type FailReason = 'wrong_order' | 'out_of_stock' | 'staff_mistake' | 'patience';
+export type FailReason = 'wrong_order' | 'out_of_stock' | 'staff_mistake' | 'patience' | 'no_karaoke';
 
 export interface GameEvents {
   phaseChanged: { from: Phase; to: Phase; day: number };
@@ -14,6 +14,8 @@ export interface GameEvents {
   staffHired: { staffId: string; fee: number };
   staffFired: { staffId: string };
   staffAssigned: { staffId: string; barId: string | null };
+  playerBarChanged: { barId: string };
+  karaokeInstalled: { barId: string; cost: number };
   customerArrived: { barId: string; customerId: string; archetypeId: ArchetypeId };
   customerTurnedAway: { barId: string; archetypeId: ArchetypeId };
   customerServed: {

@@ -2,7 +2,7 @@
 import { BALANCE } from './balance';
 import { ITEMS, type ItemId, type Tier } from './catalog';
 
-export type BarTierId = 'tiny' | 'corner' | 'flagship';
+export type BarTierId = 'floor' | 'tiny' | 'corner' | 'flagship';
 
 export interface BarTierDef {
   id: BarTierId;
@@ -18,6 +18,8 @@ export interface BarTierDef {
 }
 
 export const BAR_TIERS: Readonly<Record<BarTierId, BarTierDef>> = {
+  /** One floor of a tall multi-tenant building: cheapest way to grow, but only a few stools. */
+  floor: { id: 'floor', name: 'Floor Bar', seats: 3, staffSlots: 1, purchasePrice: 70_000, weeklyRent: 22_000, spawnIntervalSec: 4.2, itemTiers: ['cheap'] },
   tiny: { id: 'tiny', name: 'Tiny Alley Bar', seats: 5, staffSlots: 1, purchasePrice: 120_000, weeklyRent: 40_000, spawnIntervalSec: 3.4, itemTiers: ['cheap'] },
   corner: { id: 'corner', name: 'Mid-Size Corner Lounge', seats: 10, staffSlots: 2, purchasePrice: 600_000, weeklyRent: 120_000, spawnIntervalSec: 2.2, itemTiers: ['cheap', 'mid', 'premium'] },
   flagship: { id: 'flagship', name: 'Flagship Club', seats: 18, staffSlots: 3, purchasePrice: 1_800_000, weeklyRent: 320_000, spawnIntervalSec: 1.3, itemTiers: ['cheap', 'mid', 'premium'] },
@@ -28,9 +30,12 @@ export interface DistrictSlot {
   address: string;
   tier: BarTierId;
   defaultName: string;
-  /** Map grid position (world units on the XZ plane) for the renderer. */
+  /** Map grid position (world units on the XZ plane) for the renderer. Floor bars share their building's position. */
   x: number;
   z: number;
+  /** Floor bars only: which tall building, and which storey (2 = 2F, the first bar floor above the lobby). */
+  building?: string;
+  floor?: number;
 }
 
 export const STARTER_SLOT_ID = 'lot-01';
@@ -45,7 +50,23 @@ export const DISTRICT_SLOTS: readonly DistrictSlot[] = [
   { id: 'lot-07', address: 'Pride Plaza 4-6', tier: 'corner', defaultName: 'Starlight Sour', x: 5, z: -1.5 },
   { id: 'lot-08', address: 'Main Avenue 5-1', tier: 'flagship', defaultName: 'Club Aurora', x: -3.5, z: -6 },
   { id: 'lot-09', address: 'Main Avenue 5-8', tier: 'flagship', defaultName: 'Twinkdom Tower', x: 3.5, z: -6 },
+  ...floorSlots('lot-1', 'Kirameki Bldg', 'kirameki', -12.2, 2.1, ['Snack Hoshi', 'Mirror Ball', 'Tiny Tiara', 'Moonlit']),
+  ...floorSlots('lot-2', 'Niji Plaza Bldg', 'niji', -12.2, -1.3, ['Neko Nook', 'Bubble Bar', 'Glow Up', 'Disco Den']),
 ];
+
+/** Bars stacked one per floor (2F upward) in a tall zakkyo building, like Ni-chōme's tenant towers. */
+function floorSlots(idPrefix: string, buildingName: string, building: string, x: number, z: number, names: readonly string[]): DistrictSlot[] {
+  return names.map((defaultName, i) => ({
+    id: `${idPrefix}${i}`,
+    address: `${buildingName} ${i + 2}F`,
+    tier: 'floor' as const,
+    defaultName,
+    x,
+    z,
+    building,
+    floor: i + 2,
+  }));
+}
 
 export function getSlot(slotId: string): DistrictSlot | undefined {
   return DISTRICT_SLOTS.find((slot) => slot.id === slotId);

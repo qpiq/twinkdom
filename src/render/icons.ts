@@ -1,4 +1,4 @@
-/** Procedural canvas icons for every drink/snack (used by tray, stock drawer, order bubbles). */
+/** Procedural canvas icons for every drink/snack + the karaoke mic (tray, stock lists, order bubbles). */
 import { ITEMS, type ItemId, type Tier } from '../sim/catalog';
 
 export const TIER_COLORS: Readonly<Record<Tier, string>> = {
@@ -68,34 +68,22 @@ function lin(ctx: Ctx, y0: number, y1: number, a: string, b: string): CanvasGrad
   return g;
 }
 
+function star(ctx: Ctx, x: number, y: number, r: number, fill: string): void {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.lineTo(x + r * 0.3, y - r * 0.3);
+  ctx.lineTo(x + r, y);
+  ctx.lineTo(x + r * 0.3, y + r * 0.3);
+  ctx.lineTo(x, y + r);
+  ctx.lineTo(x - r * 0.3, y + r * 0.3);
+  ctx.lineTo(x - r, y);
+  ctx.lineTo(x - r * 0.3, y - r * 0.3);
+  ctx.closePath();
+  ctx.fill();
+}
+
 const DRAW: Record<ItemId, (ctx: Ctx) => void> = {
-  chuhi(ctx) {
-    const p = () => {
-      ctx.beginPath();
-      ctx.moveTo(30, 14);
-      ctx.lineTo(70, 14);
-      ctx.lineTo(66, 90);
-      ctx.lineTo(34, 90);
-      ctx.closePath();
-    };
-    glass(ctx, p, lin(ctx, 28, 90, '#fff59a', '#ffd23f'), 28);
-    // Ice + lemon wheel
-    ctx.fillStyle = 'rgba(230,250,255,0.85)';
-    ctx.fillRect(38, 34, 12, 12);
-    ctx.fillRect(50, 46, 11, 11);
-    blob(ctx, 66, 20, 13, 13, '#ffe45c');
-    ctx.strokeStyle = '#f3b400';
-    ctx.lineWidth = 1.5;
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      ctx.beginPath();
-      ctx.moveTo(66, 20);
-      ctx.lineTo(66 + Math.cos(a) * 11, 20 + Math.sin(a) * 11);
-      ctx.stroke();
-    }
-    bubbles(ctx, [[42, 70, 2.5], [56, 78, 2], [48, 60, 1.8]]);
-    highlight(ctx, 36, 30, 80);
-  },
   beer(ctx) {
     const p = () => {
       ctx.beginPath();
@@ -126,93 +114,65 @@ const DRAW: Record<ItemId, (ctx: Ctx) => void> = {
     bubbles(ctx, [[34, 60, 2.5], [50, 72, 2], [42, 80, 1.6], [56, 52, 1.8]]);
     highlight(ctx, 29, 40, 82);
   },
-  gin_tonic(ctx) {
+  chuhai(ctx) {
     const p = () => {
       ctx.beginPath();
-      ctx.moveTo(20, 22);
-      ctx.bezierCurveTo(18, 62, 34, 70, 50, 70);
-      ctx.bezierCurveTo(66, 70, 82, 62, 80, 22);
+      ctx.moveTo(30, 14);
+      ctx.lineTo(70, 14);
+      ctx.lineTo(66, 90);
+      ctx.lineTo(34, 90);
       ctx.closePath();
     };
-    glass(ctx, p, lin(ctx, 30, 70, '#d9fbff', '#8fd8ef'), 32);
-    // Stem + base
-    ctx.fillStyle = '#e8f6ff';
-    ctx.strokeStyle = '#3b2a4a';
-    ctx.lineWidth = 2.5;
-    ctx.fillRect(47, 70, 6, 16);
-    ctx.strokeRect(47, 70, 6, 16);
-    blob(ctx, 50, 88, 18, 4, '#e8f6ff');
-    // Lime wedge + juniper
+    glass(ctx, p, lin(ctx, 28, 90, '#fff59a', '#ffd23f'), 28);
+    // Ice + lemon wheel
+    ctx.fillStyle = 'rgba(230,250,255,0.85)';
+    ctx.fillRect(38, 34, 12, 12);
+    ctx.fillRect(50, 46, 11, 11);
+    blob(ctx, 66, 20, 13, 13, '#ffe45c');
+    ctx.strokeStyle = '#f3b400';
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(66, 20);
+      ctx.lineTo(66 + Math.cos(a) * 11, 20 + Math.sin(a) * 11);
+      ctx.stroke();
+    }
+    bubbles(ctx, [[42, 70, 2.5], [56, 78, 2], [48, 60, 1.8]]);
+    highlight(ctx, 36, 30, 80);
+  },
+  sake(ctx) {
+    // Tokkuri flask + ochoko cup
     ctx.beginPath();
-    ctx.moveTo(62, 26);
-    ctx.arc(62, 26, 14, Math.PI * 0.95, Math.PI * 1.95);
+    ctx.moveTo(40, 14);
+    ctx.lineTo(52, 14);
+    ctx.bezierCurveTo(52, 30, 68, 40, 68, 64);
+    ctx.bezierCurveTo(68, 84, 58, 90, 46, 90);
+    ctx.bezierCurveTo(34, 90, 24, 84, 24, 64);
+    ctx.bezierCurveTo(24, 40, 40, 30, 40, 14);
     ctx.closePath();
-    ctx.fillStyle = '#9be15d';
+    ctx.fillStyle = lin(ctx, 14, 90, '#f6f2ea', '#d8cfc0');
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#3b2a4a';
+    ctx.stroke();
+    ctx.fillStyle = '#3a5ab0';
+    ctx.fillRect(30, 54, 32, 6);
+    ctx.font = '900 18px "Hiragino Sans", "Yu Gothic", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('酒', 46, 80);
+    ctx.beginPath();
+    ctx.moveTo(66, 70);
+    ctx.lineTo(90, 70);
+    ctx.lineTo(86, 88);
+    ctx.lineTo(70, 88);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.stroke();
-    blob(ctx, 38, 46, 3.5, 3.5, '#5a4a9a');
-    blob(ctx, 46, 52, 3, 3, '#5a4a9a');
-    bubbles(ctx, [[56, 56, 2], [34, 38, 1.6]]);
+    blob(ctx, 78, 71, 11, 3, '#fff8d8');
   },
-  umeshu_soda(ctx) {
-    const p = () => {
-      ctx.beginPath();
-      ctx.moveTo(26, 30);
-      ctx.lineTo(74, 30);
-      ctx.lineTo(70, 90);
-      ctx.lineTo(30, 90);
-      ctx.closePath();
-    };
-    glass(ctx, p, lin(ctx, 40, 90, '#ffd0a8', '#e7884f'), 40);
-    // Plum
-    blob(ctx, 50, 72, 12, 11, '#a6c94a');
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    ctx.beginPath();
-    ctx.arc(46, 68, 3, 0, Math.PI * 2);
-    ctx.fill();
-    // Ume blossom on rim
-    ctx.save();
-    ctx.translate(72, 26);
-    for (let i = 0; i < 5; i++) {
-      ctx.rotate((Math.PI * 2) / 5);
-      blob(ctx, 0, -7, 5, 6, '#ffb3cf');
-    }
-    blob(ctx, 0, 0, 3, 3, '#ffe066');
-    ctx.restore();
-    bubbles(ctx, [[38, 50, 2], [60, 58, 1.8], [44, 84, 1.6]]);
-    highlight(ctx, 33, 44, 84);
-  },
-  champagne(ctx) {
-    const p = () => {
-      ctx.beginPath();
-      ctx.moveTo(36, 10);
-      ctx.lineTo(64, 10);
-      ctx.bezierCurveTo(64, 50, 58, 62, 50, 62);
-      ctx.bezierCurveTo(42, 62, 36, 50, 36, 10);
-      ctx.closePath();
-    };
-    glass(ctx, p, lin(ctx, 20, 62, '#ffd6ea', '#ff7fb6'), 20);
-    ctx.fillStyle = '#f4ecff';
-    ctx.strokeStyle = '#3b2a4a';
-    ctx.lineWidth = 2.5;
-    ctx.fillRect(48, 62, 4, 22);
-    ctx.strokeRect(48, 62, 4, 22);
-    blob(ctx, 50, 88, 16, 4, '#f4ecff');
-    bubbles(ctx, [[46, 30, 1.8], [54, 38, 1.6], [50, 48, 1.4], [44, 44, 1.2], [56, 24, 1.4]]);
-    // Sparkle
-    ctx.fillStyle = '#ffe680';
-    ctx.beginPath();
-    ctx.moveTo(78, 16);
-    ctx.lineTo(81, 25);
-    ctx.lineTo(90, 28);
-    ctx.lineTo(81, 31);
-    ctx.lineTo(78, 40);
-    ctx.lineTo(75, 31);
-    ctx.lineTo(66, 28);
-    ctx.lineTo(75, 25);
-    ctx.closePath();
-    ctx.fill();
-  },
+
   whisky(ctx) {
     const p = () => {
       ctx.beginPath();
@@ -253,6 +213,101 @@ const DRAW: Record<ItemId, (ctx: Ctx) => void> = {
     ctx.fill();
     ctx.stroke();
   },
+  cocktail(ctx) {
+    const p = () => {
+      ctx.beginPath();
+      ctx.moveTo(20, 22);
+      ctx.bezierCurveTo(18, 62, 34, 70, 50, 70);
+      ctx.bezierCurveTo(66, 70, 82, 62, 80, 22);
+      ctx.closePath();
+    };
+    glass(ctx, p, lin(ctx, 30, 70, '#ffb8e0', '#ff5ec8'), 32);
+    // Stem + base
+    ctx.fillStyle = '#e8f6ff';
+    ctx.strokeStyle = '#3b2a4a';
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(47, 70, 6, 16);
+    ctx.strokeRect(47, 70, 6, 16);
+    blob(ctx, 50, 88, 18, 4, '#e8f6ff');
+    // Lime wedge + juniper
+    ctx.beginPath();
+    ctx.moveTo(62, 26);
+    ctx.arc(62, 26, 14, Math.PI * 0.95, Math.PI * 1.95);
+    ctx.closePath();
+    ctx.fillStyle = '#ffd84a';
+    ctx.fill();
+    ctx.stroke();
+    blob(ctx, 38, 46, 3.5, 3.5, '#5a4a9a');
+    blob(ctx, 46, 52, 3, 3, '#5a4a9a');
+    bubbles(ctx, [[56, 56, 2], [34, 38, 1.6]]);
+  },
+  champagne(ctx) {
+    const p = () => {
+      ctx.beginPath();
+      ctx.moveTo(36, 10);
+      ctx.lineTo(64, 10);
+      ctx.bezierCurveTo(64, 50, 58, 62, 50, 62);
+      ctx.bezierCurveTo(42, 62, 36, 50, 36, 10);
+      ctx.closePath();
+    };
+    glass(ctx, p, lin(ctx, 20, 62, '#ffd6ea', '#ff7fb6'), 20);
+    ctx.fillStyle = '#f4ecff';
+    ctx.strokeStyle = '#3b2a4a';
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(48, 62, 4, 22);
+    ctx.strokeRect(48, 62, 4, 22);
+    blob(ctx, 50, 88, 16, 4, '#f4ecff');
+    bubbles(ctx, [[46, 30, 1.8], [54, 38, 1.6], [50, 48, 1.4], [44, 44, 1.2], [56, 24, 1.4]]);
+    // Sparkle
+    ctx.fillStyle = '#ffe680';
+    ctx.beginPath();
+    ctx.moveTo(78, 16);
+    ctx.lineTo(81, 25);
+    ctx.lineTo(90, 28);
+    ctx.lineTo(81, 31);
+    ctx.lineTo(78, 40);
+    ctx.lineTo(75, 31);
+    ctx.lineTo(66, 28);
+    ctx.lineTo(75, 25);
+    ctx.closePath();
+    ctx.fill();
+  },
+  dom_perignon(ctx) {
+    // Dark bottle, gold foil neck, shield label + sparkles
+    ctx.beginPath();
+    ctx.moveTo(43, 6);
+    ctx.lineTo(57, 6);
+    ctx.lineTo(57, 30);
+    ctx.bezierCurveTo(57, 40, 70, 42, 70, 56);
+    ctx.lineTo(70, 92);
+    ctx.lineTo(30, 92);
+    ctx.lineTo(30, 56);
+    ctx.bezierCurveTo(30, 42, 43, 40, 43, 30);
+    ctx.closePath();
+    ctx.fillStyle = lin(ctx, 6, 92, '#2f5a3a', '#0e2416');
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#1a1020';
+    ctx.stroke();
+    ctx.fillStyle = '#f0c040';
+    ctx.fillRect(42, 6, 16, 22);
+    ctx.strokeRect(42, 6, 16, 22);
+    ctx.beginPath();
+    ctx.moveTo(36, 58);
+    ctx.lineTo(64, 58);
+    ctx.lineTo(64, 74);
+    ctx.lineTo(50, 84);
+    ctx.lineTo(36, 74);
+    ctx.closePath();
+    ctx.fillStyle = '#fff4d0';
+    ctx.fill();
+    ctx.strokeStyle = '#c89a20';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    blob(ctx, 50, 68, 5, 5, '#f0c040', '#c89a20');
+    highlight(ctx, 36, 60, 88);
+    for (const [x, y, r] of [[80, 20, 7], [18, 34, 5], [84, 50, 4]] as const) star(ctx, x, y, r, '#ffe680');
+  },
   edamame(ctx) {
     blob(ctx, 50, 74, 36, 16, '#f2e6d6');
     const pod = (x: number, y: number, rot: number) => {
@@ -275,90 +330,32 @@ const DRAW: Record<ItemId, (ctx: Ctx) => void> = {
     pod(60, 52, 0.4);
     pod(50, 68, 0.05);
   },
-  karaage(ctx) {
-    blob(ctx, 50, 78, 38, 12, '#fdf6ec');
-    const piece = (x: number, y: number, r: number) => {
-      ctx.beginPath();
-      for (let i = 0; i <= 10; i++) {
-        const a = (i / 10) * Math.PI * 2;
-        const rr = r * (0.85 + ((i * 37) % 7) / 30);
-        const px = x + Math.cos(a) * rr;
-        const py = y + Math.sin(a) * rr * 0.85;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.fillStyle = '#d9862b';
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = '#5a2f10';
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,220,140,0.7)';
-      ctx.beginPath();
-      ctx.arc(x - r * 0.3, y - r * 0.3, r * 0.25, 0, Math.PI * 2);
-      ctx.fill();
-    };
-    piece(36, 62, 14);
-    piece(60, 64, 15);
-    piece(48, 46, 13);
-    // Lemon wedge
+  chips(ctx) {
+    // Party bag of potato chips
     ctx.beginPath();
-    ctx.moveTo(74, 46);
-    ctx.arc(74, 46, 11, Math.PI * 0.6, Math.PI * 1.6);
+    ctx.moveTo(24, 16);
+    ctx.lineTo(76, 16);
+    ctx.lineTo(72, 50);
+    ctx.lineTo(78, 90);
+    ctx.lineTo(22, 90);
+    ctx.lineTo(28, 50);
     ctx.closePath();
-    ctx.fillStyle = '#ffe45c';
+    ctx.fillStyle = lin(ctx, 16, 90, '#ff6a6a', '#d02a4a');
     ctx.fill();
+    ctx.lineWidth = 3;
     ctx.strokeStyle = '#3b2a4a';
-    ctx.lineWidth = 2;
     ctx.stroke();
+    ctx.fillStyle = '#ffe45c';
+    ctx.fillRect(24, 16, 52, 7);
+    blob(ctx, 50, 60, 17, 13, '#ffe08a', '#a87018');
+    blob(ctx, 44, 56, 9, 7, '#ffd060', '#a87018');
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 13px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('CHIPS', 50, 38);
   },
-  gyoza(ctx) {
-    blob(ctx, 50, 70, 42, 18, '#ffffff');
-    ctx.strokeStyle = '#5b8cff';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(50, 70, 36, 14, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    const dumpling = (x: number, y: number) => {
-      ctx.beginPath();
-      ctx.moveTo(x - 15, y + 6);
-      ctx.bezierCurveTo(x - 14, y - 16, x + 14, y - 16, x + 15, y + 6);
-      ctx.closePath();
-      ctx.fillStyle = lin(ctx, y - 14, y + 6, '#fff3df', '#e2a25a');
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = '#5a3410';
-      ctx.stroke();
-      ctx.lineWidth = 1.5;
-      for (let i = -2; i <= 2; i++) {
-        ctx.beginPath();
-        ctx.moveTo(x + i * 5, y - 10 + Math.abs(i));
-        ctx.lineTo(x + i * 5 + 2, y - 4);
-        ctx.stroke();
-      }
-    };
-    dumpling(32, 66);
-    dumpling(50, 62);
-    dumpling(68, 66);
-  },
-  cheese_plate(ctx) {
-    blob(ctx, 50, 74, 40, 14, '#a87b52', '#4a2c14');
-    ctx.beginPath();
-    ctx.moveTo(22, 70);
-    ctx.lineTo(56, 44);
-    ctx.lineTo(60, 70);
-    ctx.closePath();
-    ctx.fillStyle = '#ffd95a';
-    ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#7a5410';
-    ctx.stroke();
-    for (const [x, y, r] of [[44, 62, 3], [52, 56, 2.5], [38, 66, 2]] as const) blob(ctx, x, y, r, r, '#f0b93a', '#b08020');
-    // Grapes
-    for (const [x, y] of [[70, 50], [78, 50], [74, 58], [66, 58], [82, 58], [74, 66]] as const) blob(ctx, x, y, 5, 5, '#a35bd6', '#4a1f6a');
-    blob(ctx, 30, 52, 7, 7, '#fff0c8', '#7a5410');
-  },
-  parfait(ctx) {
+
+  sweets(ctx) {
     const p = () => {
       ctx.beginPath();
       ctx.moveTo(28, 24);
@@ -403,6 +400,90 @@ const DRAW: Record<ItemId, (ctx: Ctx) => void> = {
     ctx.strokeRect(-3, -14, 7, 22);
     ctx.restore();
   },
+  ramen(ctx) {
+    // Bowl with noodles, egg, naruto and nori
+    ctx.beginPath();
+    ctx.moveTo(12, 50);
+    ctx.lineTo(88, 50);
+    ctx.bezierCurveTo(86, 76, 70, 88, 50, 88);
+    ctx.bezierCurveTo(30, 88, 14, 76, 12, 50);
+    ctx.closePath();
+    ctx.fillStyle = '#d8342e';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#3b2a4a';
+    ctx.stroke();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(22, 62);
+    ctx.lineTo(78, 62);
+    ctx.stroke();
+    blob(ctx, 50, 50, 38, 9, '#f2c47a');
+    ctx.strokeStyle = '#e8a040';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      ctx.beginPath();
+      ctx.moveTo(22 + i * 6, 50);
+      ctx.bezierCurveTo(32 + i * 6, 44, 40 + i * 6, 56, 52 + i * 6, 49);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#1e3a24';
+    ctx.fillRect(66, 28, 12, 22);
+    ctx.strokeStyle = '#3b2a4a';
+    ctx.strokeRect(66, 28, 12, 22);
+    blob(ctx, 40, 46, 9, 6, '#ffffff');
+    blob(ctx, 40, 46, 4, 3, '#ffa020', '#c06010');
+    blob(ctx, 58, 46, 6, 4, '#ffffff');
+    ctx.strokeStyle = '#ff5e9a';
+    ctx.beginPath();
+    ctx.arc(58, 46, 2.5, 0, Math.PI * 1.6);
+    ctx.stroke();
+    // Chopsticks
+    ctx.strokeStyle = '#8a5a2a';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(30, 12);
+    ctx.lineTo(54, 46);
+    ctx.moveTo(40, 10);
+    ctx.lineTo(60, 44);
+    ctx.stroke();
+  },
+  sushi(ctx) {
+    // Two nigiri (salmon + tuna) on a wooden geta
+    ctx.fillStyle = '#c8955a';
+    ctx.strokeStyle = '#5a3a1a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(8, 66, 84, 14, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillRect(16, 80, 8, 8);
+    ctx.fillRect(76, 80, 8, 8);
+    const nigiri = (x: number, fish: string, stripe: string) => {
+      blob(ctx, x, 58, 17, 9, '#fbf8f2');
+      ctx.beginPath();
+      ctx.moveTo(x - 20, 54);
+      ctx.bezierCurveTo(x - 16, 34, x + 16, 34, x + 20, 54);
+      ctx.bezierCurveTo(x + 10, 50, x - 10, 50, x - 20, 54);
+      ctx.fillStyle = fish;
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#3b2a4a';
+      ctx.stroke();
+      ctx.strokeStyle = stripe;
+      ctx.lineWidth = 2;
+      for (const o of [-8, 0, 8]) {
+        ctx.beginPath();
+        ctx.moveTo(x + o - 3, 42);
+        ctx.lineTo(x + o + 3, 50);
+        ctx.stroke();
+      }
+    };
+    nigiri(32, '#ff9a6a', '#ffe0c8');
+    nigiri(68, '#e0304a', '#ff8a9a');
+  },
+
 };
 
 const cache = new Map<string, HTMLCanvasElement>();
@@ -441,4 +522,58 @@ export function tierPips(tier: Tier): string {
 
 export function itemTierColor(id: ItemId): string {
   return TIER_COLORS[ITEMS[id].tier];
+}
+
+/** Karaoke microphone with music notes. */
+export function karaokeIconUrl(size = 96): string {
+  const key = `karaoke:${size}`;
+  let url = urlCache.get(key);
+  if (url) return url;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.scale(size / 100, size / 100);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    // Handle
+    ctx.save();
+    ctx.translate(50, 54);
+    ctx.rotate(-0.5);
+    ctx.fillStyle = lin(ctx, -10, 40, '#6a5a8a', '#2a1a3a');
+    ctx.strokeStyle = '#1a1020';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-8, 0);
+    ctx.lineTo(8, 0);
+    ctx.lineTo(5, 42);
+    ctx.lineTo(-5, 42);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ff5ec8';
+    ctx.fillRect(-8, 4, 16, 6);
+    // Mesh head
+    blob(ctx, 0, -14, 17, 17, '#d8d8e8', '#1a1020');
+    ctx.strokeStyle = '#8a8aa0';
+    ctx.lineWidth = 1.5;
+    for (const o of [-8, 0, 8]) {
+      ctx.beginPath();
+      ctx.moveTo(o, -29);
+      ctx.lineTo(o, 1);
+      ctx.moveTo(-15, -14 + o);
+      ctx.lineTo(15, -14 + o);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // Notes
+    ctx.fillStyle = '#ff5ec8';
+    ctx.font = '900 26px "Segoe UI Symbol", sans-serif';
+    ctx.fillText('♪', 70, 30);
+    ctx.fillStyle = '#5ec8ff';
+    ctx.fillText('♫', 12, 40);
+  }
+  url = canvas.toDataURL();
+  urlCache.set(key, url);
+  return url;
 }

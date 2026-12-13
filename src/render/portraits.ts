@@ -1,4 +1,8 @@
 /**
+ * Character portraits. Hand-drawn art from src/assets/portraits/ (sliced from the
+ * resources/ sheets by scripts/slice_portraits.py) is used whenever it has loaded;
+ * the procedural bust below is the fallback.
+ *
  * Procedural manga-style bust portraits (canvas 2D, transparent background).
  * Customers derive their look from archetype + seed; staff from their StaffLook.
  * Outfits/accessories are the archetype read: suit+tie, mesh+earrings, beard+tank,
@@ -6,6 +10,7 @@
  */
 import { Rng } from '../core/rng';
 import type { ArchetypeId } from '../sim/catalog';
+import { CUSTOMER_PORTRAITS, STAFF_PORTRAITS } from '../sim/portraitManifest';
 import type { StaffLevel, StaffLook } from '../sim/staff';
 
 export const PORTRAIT_W = 256;
@@ -43,7 +48,77 @@ interface Look {
 
 export type PortraitSpec =
   | { kind: 'customer'; archetype: ArchetypeId; seed: number }
-  | { kind: 'staff'; level: StaffLevel; look: StaffLook; seed: number };
+  | { kind: 'staff'; level: StaffLevel; look: StaffLook; seed: number; face?: number };
+
+// ------------------------------------------------------------------ hand-drawn art
+
+const ART_URLS = import.meta.glob<string>('../assets/portraits/*.webp', { eager: true, query: '?url', import: 'default' });
+const artImages = new Map<string, HTMLImageElement>();
+
+function artUrl(file: string): string | undefined {
+  return ART_URLS[`../assets/portraits/${file}`];
+}
+
+/** The art file for a spec, or undefined when the manifest has none for it. */
+function artFile(spec: PortraitSpec): string | undefined {
+  const list = spec.kind === 'customer' ? CUSTOMER_PORTRAITS[spec.archetype] : STAFF_PORTRAITS[spec.level];
+  if (list.length === 0) return undefined;
+  const index = spec.kind === 'staff' && spec.face !== undefined ? spec.face : spec.seed;
+  return list[Math.abs(Math.floor(index)) % list.length];
+}
+
+function loadedArt(spec: PortraitSpec): HTMLImageElement | undefined {
+  const file = artFile(spec);
+  const img = file ? artImages.get(file) : undefined;
+  return img && img.complete && img.naturalWidth > 0 ? img : undefined;
+}
+
+/** Load and decode every portrait image. Resolves (never rejects) once all have settled. */
+export function preloadPortraitArt(): Promise<void> {
+  const files = new Set([...Object.values(CUSTOMER_PORTRAITS).flat(), ...Object.values(STAFF_PORTRAITS).flat()]);
+  const jobs: Promise<unknown>[] = [];
+  for (const file of files) {
+    const url = artUrl(file);
+    if (!url || artImages.has(file)) continue;
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    artImages.set(file, img);
+    jobs.push(img.decode().catch(() => undefined));
+  }
+  return Promise.all(jobs).then(() => undefined);
+}
+
+/** Rounded card with a white rim, so the rectangular art reads as a portrait sprite in the bar. */
+function drawArtCard(ctx: Ctx, img: HTMLImageElement): void {
+  const pad = 4;
+  const r = 26;
+  const w = PORTRAIT_W - pad * 2;
+  const h = PORTRAIT_H - pad * 2;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(pad, pad, w, h, r);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.clip();
+  const border = 5;
+  ctx.beginPath();
+  ctx.roundRect(pad + border, pad + border, w - border * 2, h - border * 2, r - border);
+  ctx.clip();
+  ctx.drawImage(img, pad + border, pad + border, w - border * 2, h - border * 2);
+  // Warm bar-light vignette at the bottom so the card sits into the counter.
+  const g = ctx.createLinearGradient(0, PORTRAIT_H * 0.7, 0, PORTRAIT_H);
+  g.addColorStop(0, 'rgba(60, 10, 60, 0)');
+  g.addColorStop(1, 'rgba(60, 10, 60, 0.28)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, PORTRAIT_W, PORTRAIT_H);
+  ctx.restore();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(255, 120, 210, 0.85)';
+  ctx.beginPath();
+  ctx.roundRect(pad + 1.5, pad + 1.5, w - 3, h - 3, r - 1.5);
+  ctx.stroke();
+}
 
 const SKINS = ['#ffe6d6', '#fbd5bf', '#f0c3a3', '#dca27d', '#b97c58', '#8f5c3e'];
 
@@ -1008,6 +1083,8 @@ function lookFor(spec: PortraitSpec): Look {
 }
 
 function keyFor(spec: PortraitSpec): string {
+  const file = loadedArt(spec) ? artFile(spec) : undefined;
+  if (file) return `a:${file}`;
   return spec.kind === 'customer' ? `c:${spec.archetype}:${spec.seed}` : `s:${spec.level}:${spec.seed}`;
 }
 
@@ -1022,7 +1099,10 @@ export function portraitCanvas(spec: PortraitSpec): HTMLCanvasElement {
   canvas.width = PORTRAIT_W;
   canvas.height = PORTRAIT_H;
   const ctx = canvas.getContext('2d');
-  if (ctx) {
+  const art = loadedArt(spec);
+  if (ctx && art) {
+    drawArtCard(ctx, art);
+  } else if (ctx) {
     ctx.lineJoin = 'round';
     const L = lookFor(spec);
     drawHair(ctx, L, 'back');
@@ -1042,6 +1122,10 @@ export function portraitCanvas(spec: PortraitSpec): HTMLCanvasElement {
 
 const urlCache = new Map<string, string>();
 export function portraitUrl(spec: PortraitSpec): string {
+  // HUD <img> tags show the art file directly; CSS frames it.
+  const file = loadedArt(spec) ? artFile(spec) : undefined;
+  const direct = file ? artUrl(file) : undefined;
+  if (direct) return direct;
   const key = keyFor(spec);
   let url = urlCache.get(key);
   if (!url) {

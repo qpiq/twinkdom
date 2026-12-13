@@ -22,25 +22,31 @@ test('morning: starter bar, lot purchase with custom name, tier-gated restock, s
   const r = await page.evaluate(() => {
     const g = window.__GAME__!;
     const start = g.getState();
-    const gin = g.restock('lot-01', 'gin_tonic', 5);
+    const cocktail = g.restock('lot-01', 'cocktail', 5);
     const beer = g.restock('lot-01', 'beer', 10);
     const tooPricey = g.buyBar('lot-05', 'Prism');
+    const cantAfford = g.buyBar('lot-02', 'Too soon'); // ¥50,000 savings can't cover a ¥120,000 lot
+    g.setCash(200_000);
     const bought = g.buyBar('lot-02', '  Glitter\n Nook  ');
     const cand = g.listCandidates();
     const vet = cand.find((c) => c.level === 'veteran')!;
     const hire = g.hireStaff(vet.id);
-    const assign = g.assignStaff('lot-01', vet.id);
+    const playerBarRefused = g.assignStaff('lot-01', vet.id); // you work your bar alone
+    const assign = g.assignStaff('lot-02', vet.id);
     const cand2 = g.listCandidates().find((c) => c.level === 'rookie')!;
     g.hireStaff(cand2.id);
-    const full = g.assignStaff('lot-01', cand2.id);
-    return { start, gin, beer, tooPricey, bought, hire, assign, full, after: g.getState() };
+    const full = g.assignStaff('lot-02', cand2.id);
+    return { start, cocktail, beer, tooPricey, cantAfford, bought, hire, playerBarRefused, assign, full, after: g.getState() };
   });
-  expect(r.start).toMatchObject({ phase: 'MORNING', day: 1, daysUntilRent: 6, totalWeeklyRent: 40000, activeBarId: 'lot-01' });
+  expect(r.start).toMatchObject({ phase: 'MORNING', day: 1, daysUntilRent: 6, totalWeeklyRent: 40000, activeBarId: 'lot-01', playerBarId: 'lot-01' });
   expect(r.start.ownedBars).toHaveLength(1);
-  expect(r.gin.ok).toBe(false);
-  expect(r.beer).toMatchObject({ ok: true, value: { cost: 2000, stock: 22 } });
+  expect(r.cocktail.ok).toBe(false); // mid-tier drink at a tiny bar
+  expect(r.beer).toMatchObject({ ok: true, value: { cost: 1500, stock: 10 } });
   expect(r.tooPricey.ok).toBe(false);
+  expect(r.start.cash).toBe(50000);
+  expect(r.cantAfford.ok).toBe(false);
   expect(r.bought).toMatchObject({ ok: true, value: { barId: 'lot-02', name: 'Glitter Nook' } });
+  expect(r.playerBarRefused.ok).toBe(false);
   expect(r.hire.ok && r.assign.ok).toBe(true);
   expect(r.full.ok).toBe(false); // tiny bar has one staff slot
   expect(r.after.totalWeeklyRent).toBe(80000);
@@ -52,8 +58,8 @@ test('night: correct serve pays, wrong serve resets combo, 5-streak triggers Rai
   await boot(page);
   const r = await page.evaluate(() => {
     const g = window.__GAME__!;
-    for (const id of ['chuhi', 'beer']) g.restock('lot-01', id, 40);
-    for (const id of ['edamame', 'karaage']) g.restock('lot-01', id, 30);
+    for (const id of ['beer', 'chuhai', 'sake']) g.restock('lot-01', id, 40);
+    for (const id of ['edamame', 'chips']) g.restock('lot-01', id, 30);
     g.startNight();
     const cash0 = g.getState().cash;
     const results: { outcome: string; combo: number; fever: boolean }[] = [];
@@ -62,6 +68,7 @@ test('night: correct serve pays, wrong serve resets combo, 5-streak triggers Rai
       g.tick(0.5);
       for (const c of g.getCustomers('lot-01')) {
         if (results.length >= 6) break;
+        if (c.order.karaoke) continue; // no machine here: they leave on their own
         const res = g.serveCustomer('lot-01', c.id, c.order.drinkId, c.order.snackId);
         if (res.ok) results.push({ outcome: res.value.outcome, combo: res.value.combo, fever: g.getState().fever.active });
       }
@@ -69,8 +76,8 @@ test('night: correct serve pays, wrong serve resets combo, 5-streak triggers Rai
     const feverAfter5 = g.getState().fever;
     for (let guard = 0; guard < 200 && !wrong; guard++) {
       g.tick(0.5);
-      const c = g.getCustomers('lot-01')[0];
-      if (c) wrong = g.serveCustomer('lot-01', c.id, c.order.drinkId === 'beer' ? 'chuhi' : 'beer', c.order.snackId);
+      const c = g.getCustomers('lot-01').find((x) => !x.order.karaoke);
+      if (c) wrong = g.serveCustomer('lot-01', c.id, c.order.drinkId === 'beer' ? 'chuhai' : 'beer', c.order.snackId);
     }
     const invalid = g.serveCustomer('lot-01', 'c-nope', 'beer', null);
     return { cash0, results, feverAfter5, wrong, invalid, state: g.getState() };
@@ -88,12 +95,16 @@ test('night: out-of-stock serve earns nothing (no restock across nights)', async
   await boot(page);
   const r = await page.evaluate(() => {
     const g = window.__GAME__!;
+    // One small opening order, then never again: stock must run out because nothing refills it.
+    for (const id of ['beer', 'chuhai']) g.restock('lot-01', id, 12);
+    for (const id of ['edamame', 'chips']) g.restock('lot-01', id, 6);
     const served: number[] = [];
     for (let night = 0; night < 4; night++) {
       g.startNight();
       for (let i = 0; i < 400 && g.getState().phase === 'NIGHT'; i++) {
         g.tick(0.25);
         for (const c of g.getCustomers('lot-01')) {
+          if (c.order.karaoke) continue;
           const res = g.serveCustomer('lot-01', c.id, c.order.drinkId, c.order.snackId);
           if (res.ok && res.value.outcome === 'out_of_stock') return { res, served, inventory: g.snapshot().bars['lot-01'].inventory };
         }
@@ -107,22 +118,94 @@ test('night: out-of-stock serve earns nothing (no restock across nights)', async
   expect(r.res).toMatchObject({ ok: true, value: { outcome: 'out_of_stock', revenue: 0, tip: 0 } });
 });
 
-test('staff auto-serve works without player clicks', async ({ page }) => {
+test('staff run your other bars on their own; the player works one bar alone', async ({ page }) => {
   await boot(page);
-  const report = await page.evaluate(() => {
+  const r = await page.evaluate(() => {
     const g = window.__GAME__!;
+    g.setCash(1_000_000);
+    g.buyBar('lot-02', 'Staffed');
+    g.buyBar('lot-03', 'Dark');
     const vet = g.listCandidates().find((c) => c.level === 'veteran')!;
     g.hireStaff(vet.id);
-    g.assignStaff('lot-01', vet.id);
-    for (const id of ['chuhi', 'beer', 'edamame', 'karaage']) g.restock('lot-01', id, 30);
+    g.assignStaff('lot-02', vet.id);
+    for (const bar of ['lot-01', 'lot-02', 'lot-03']) for (const id of ['beer', 'chuhai', 'sake', 'edamame', 'chips']) g.restock(bar, id, 30);
     g.startNight();
+    g.tick(5);
+    const mid = g.getState();
+    const staffBarGuest = g.getCustomers('lot-02')[0];
+    const notYourBar = staffBarGuest ? g.serveCustomer('lot-02', staffBarGuest.id, staffBarGuest.order.drinkId, staffBarGuest.order.snackId) : null;
+    const darkGuests = g.getCustomers('lot-03').length;
     g.tick(60); // whole night; auto-ends
-    return { state: g.getState() };
+    return { mid, notYourBar, darkGuests, state: g.getState() };
   });
-  const bar = report.state.lastNightReport!.bars[0];
-  expect(report.state).toMatchObject({ phase: 'MORNING', day: 2, daysUntilRent: 5 });
-  expect(bar.servedByStaff).toBeGreaterThan(3);
-  expect(bar.wages).toBe(16000);
+  const bars = Object.fromEntries(r.state.lastNightReport!.bars.map((b) => [b.barId, b]));
+  expect(r.mid).toMatchObject({ phase: 'NIGHT', playerBarId: 'lot-01', activeBarId: 'lot-01' });
+  expect(r.mid.night!.closedBars).toEqual(['lot-03']);
+  expect(r.notYourBar?.ok).toBe(false);
+  expect(r.darkGuests).toBe(0);
+  expect(r.state).toMatchObject({ phase: 'MORNING', day: 2, daysUntilRent: 5 });
+  expect(bars['lot-02'].servedByStaff).toBeGreaterThan(3);
+  expect(bars['lot-02'].wages).toBe(16000);
+  expect(bars['lot-01'].servedByStaff).toBe(0);
+  expect(bars['lot-03']).toMatchObject({ closed: true, served: 0, wages: 0 });
+});
+
+test('switching your bar sends its staff back to the roster', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const g = window.__GAME__!;
+    g.setCash(1_000_000);
+    g.buyBar('lot-02', 'Other');
+    const c = g.listCandidates()[0];
+    g.hireStaff(c.id);
+    g.assignStaff('lot-02', c.id);
+    const sw = g.setPlayerBar('lot-02');
+    return { sw, state: g.getState(), roster: g.listRoster() };
+  });
+  expect(r.sw.ok).toBe(true);
+  expect(r.state.playerBarId).toBe('lot-02');
+  expect(r.state.ownedBars.find((b) => b.id === 'lot-02')!.staffIds).toEqual([]);
+  expect(r.roster[0].assignedBarId).toBeNull();
+});
+
+test('karaoke: guests without a machine walk out; with one they pay the session fee and the mic gets busy', async ({ page }) => {
+  await boot(page, 11);
+  const r = await page.evaluate(() => {
+    const g = window.__GAME__!;
+    g.setCash(2_000_000);
+    for (const id of ['beer', 'chuhai', 'sake', 'edamame', 'chips']) g.restock('lot-01', id, 200);
+    // Night 1: no machine. Any karaoke-seeker leaves without being served.
+    g.startNight();
+    let sawSeeker = false;
+    for (let i = 0; i < 240 && g.getState().phase === 'NIGHT'; i++) {
+      g.tick(0.25);
+      if (g.getCustomers('lot-01').some((c) => c.order.karaoke)) sawSeeker = true;
+    }
+    if (g.getState().phase === 'NIGHT') g.endNight();
+    const buy = g.buyKaraoke('lot-01');
+    const again = g.buyKaraoke('lot-01');
+    // Later nights: serve the first karaoke order we see.
+    let served: { revenue: number; busy: number } | null = null;
+    for (let night = 0; night < 6 && !served; night++) {
+      g.startNight();
+      for (let i = 0; i < 240 && !served && g.getState().phase === 'NIGHT'; i++) {
+        g.tick(0.25);
+        const c = g.getCustomers('lot-01').find((x) => x.order.karaoke);
+        if (!c) continue;
+        const res = g.serveCustomer('lot-01', c.id, c.order.drinkId, c.order.snackId, true);
+        if (res.ok && res.value.outcome === 'served') served = { revenue: res.value.revenue, busy: g.getState().night!.karaokeBusy['lot-01'] };
+      }
+      if (g.getState().phase === 'NIGHT') g.endNight();
+      if (g.getState().phase === 'RENT_CHECK') g.continueAfterRent();
+    }
+    return { sawSeeker, buy, again, served };
+  });
+  expect(r.sawSeeker).toBe(true);
+  expect(r.buy).toMatchObject({ ok: true, value: { cost: 150000 } });
+  expect(r.again.ok).toBe(false);
+  expect(r.served).not.toBeNull();
+  expect(r.served!.revenue).toBeGreaterThanOrEqual(8000);
+  expect(r.served!.busy).toBeGreaterThan(9);
 });
 
 test('7-day rent: paid -> RENT_CHECK -> day 8; bankruptcy -> GAME_OVER', async ({ page }) => {
@@ -163,13 +246,17 @@ test('victory: own every lot and survive a full rent week', async ({ page }) => 
     g.setCash(20_000_000);
     for (const slot of g.listSlots()) if (!slot.owned) g.buyBar(slot.id, `Bar ${slot.id}`);
     const owned = g.getState();
+    const total = g.listSlots().length;
+    const floorBars = g.listSlots().filter((sl) => sl.tier === 'floor').length;
     for (let d = 1; d <= 7; d++) {
       g.startNight();
       g.endNight();
     }
-    return { owned, end: g.getState() };
+    return { owned, total, floorBars, end: g.getState() };
   });
-  expect(r.owned.ownedBars).toHaveLength(9);
+  expect(r.total).toBe(17);
+  expect(r.floorBars).toBe(8);
+  expect(r.owned.ownedBars).toHaveLength(r.total);
   expect(r.owned.milestones).toEqual(expect.arrayContaining(['half_town', 'district_legend']));
   expect(r.end.phase).toBe('VICTORY');
   expect(r.end.lastRentReport!.outcome).toBe('victory');
@@ -189,4 +276,20 @@ test('deterministic: same seed, same customers', async ({ page }) => {
   });
   expect(a.length).toBeGreaterThan(0);
   expect(a).toEqual(b);
+});
+
+test('new game starts with empty shelves; stock never refills between days', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const g = window.__GAME__!;
+    const start = { ...g.snapshot().bars['lot-01'].inventory };
+    g.restock('lot-01', 'beer', 5);
+    g.startNight();
+    g.endNight();
+    const afterNight = { ...g.snapshot().bars['lot-01'].inventory };
+    return { start, afterNight, phase: g.getState().phase };
+  });
+  expect(Object.values(r.start).reduce((a, b) => a + (b ?? 0), 0)).toBe(0);
+  expect(r.afterNight.beer ?? 0).toBeLessThanOrEqual(5);
+  expect(r.afterNight.chuhai ?? 0).toBe(0);
 });

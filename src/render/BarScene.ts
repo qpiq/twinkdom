@@ -286,7 +286,7 @@ export class BarScene {
     this.staffSprites.length = 0;
     staff.forEach((st, i) => {
       const s = this.takeSprite();
-      s.material.map = this.texture({ kind: 'staff', level: st.level, look: st.look, seed: hashId(st.id) });
+      s.material.map = this.texture({ kind: 'staff', level: st.level, look: st.look, seed: hashId(st.id), face: st.face });
       s.material.needsUpdate = true;
       // Right side first: the left edge is covered by the bar tabs.
       const side = i === 1 ? -1 : 1;

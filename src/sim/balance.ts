@@ -1,6 +1,8 @@
 /** All tunable economy/feel constants live here. Pure data, no Three.js. */
 export const BALANCE = {
-  startingCash: 200_000,
+  startingCash: 50_000,
+  /** An item at or below this many units (but above 0) counts as running low in the UI. */
+  lowStockQty: 4,
   rentPeriodDays: 7,
 
   nightDurationSec: 50,
@@ -38,4 +40,11 @@ export const BALANCE = {
   maxRosterSize: 12,
 
   maxBarNameLength: 24,
+
+  /** Karaoke: one machine per bar, bought once; one singer at a time. */
+  karaokeInstallCost: 150_000,
+  karaokeFee: 8_000,
+  karaokeSessionSec: 10,
+  /** A karaoke-seeker at a bar with no machine looks around this long, then leaves. */
+  noKaraokeLeaveSec: 2.5,
 } as const;

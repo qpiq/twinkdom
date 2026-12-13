@@ -1,6 +1,7 @@
 /** Staff roster: rookie (charm, sloppy) -> veteran (accurate, less novelty pull). */
 import type { Rng } from '../core/rng';
 import { BALANCE } from './balance';
+import { STAFF_PORTRAITS } from './portraitManifest';
 
 export type StaffLevel = 'rookie' | 'balanced' | 'veteran';
 
@@ -42,6 +43,8 @@ export interface StaffMember {
   nightlyWage: number;
   vipAppeal: number;
   look: StaffLook;
+  /** Index into STAFF_PORTRAITS[level]: which portrait art this staff member wears. */
+  face: number;
   assignedBarId: string | null;
   hiredDay: number | null;
 }
@@ -56,7 +59,20 @@ export function hireFee(staff: Pick<StaffMember, 'nightlyWage'>): number {
   return staff.nightlyWage * BALANCE.hireFeeWageMultiplier;
 }
 
-export function generateStaff(rng: Rng, id: string, level?: StaffLevel): StaffMember {
+/** Key for a staff face, unique across levels. */
+export function faceKey(level: StaffLevel, face: number): string {
+  return `${level}:${face}`;
+}
+
+/** Pick a portrait for `level` that nobody in `taken` is wearing (repeats only once every face is used). */
+function pickFace(rng: Rng, level: StaffLevel, taken: ReadonlySet<string>): number {
+  const count = Math.max(1, STAFF_PORTRAITS[level].length);
+  const free: number[] = [];
+  for (let i = 0; i < count; i++) if (!taken.has(faceKey(level, i))) free.push(i);
+  return free.length > 0 ? rng.pick(free) : rng.int(0, count - 1);
+}
+
+export function generateStaff(rng: Rng, id: string, level?: StaffLevel, takenFaces: ReadonlySet<string> = new Set()): StaffMember {
   const lv: StaffLevel = level ?? rng.weighted<StaffLevel>([['rookie', 3], ['balanced', 2], ['veteran', 1.2]]) ?? 'rookie';
   const def = STAFF_LEVELS[lv];
   const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -77,15 +93,27 @@ export function generateStaff(rng: Rng, id: string, level?: StaffLevel): StaffMe
       accessory: rng.int(0, 4),
       eyeHue: rng.int(0, 359),
     },
+    face: pickFace(rng, lv, takenFaces),
     assignedBarId: null,
     hiredDay: null,
   };
 }
 
 /** A fresh hiring pool that always contains at least one of each level. */
-export function generateCandidatePool(rng: Rng, nextId: () => string, size = BALANCE.candidatePoolSize): StaffMember[] {
+export function generateCandidatePool(
+  rng: Rng,
+  nextId: () => string,
+  size = BALANCE.candidatePoolSize,
+  existing: Iterable<Pick<StaffMember, 'level' | 'face'>> = [],
+): StaffMember[] {
   const fixed: StaffLevel[] = ['rookie', 'balanced', 'veteran'];
+  const taken = new Set<string>();
+  for (const s of existing) taken.add(faceKey(s.level, s.face));
   const pool: StaffMember[] = [];
-  for (let i = 0; i < size; i++) pool.push(generateStaff(rng, nextId(), fixed[i]));
+  for (let i = 0; i < size; i++) {
+    const st = generateStaff(rng, nextId(), fixed[i], taken);
+    taken.add(faceKey(st.level, st.face));
+    pool.push(st);
+  }
   return pool;
 }

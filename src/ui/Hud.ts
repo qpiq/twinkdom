@@ -8,7 +8,7 @@
  */
 import type { AudioEngine } from '../audio/AudioEngine';
 import { hashId } from '../render/BarScene';
-import { itemIconUrl, tierPips, TIER_COLORS } from '../render/icons';
+import { itemIconUrl, karaokeIconUrl, tierPips, TIER_COLORS } from '../render/icons';
 import { portraitUrl } from '../render/portraits';
 import type { Stage } from '../render/Stage';
 import { BALANCE } from '../sim/balance';
@@ -18,8 +18,9 @@ import type { GameSim } from '../sim/game';
 import { STAFF_LEVELS, hireFee, type StaffMember } from '../sim/staff';
 import type { ActionResult, BarState, Customer, NightReport, RentReport } from '../sim/state';
 import { h, img, yen } from './dom';
+import { buildLogo, LOGO_FONT } from './logo';
 
-const DRINK_KEYS = ['1', '2', '3', '4', '5', '6'];
+const DRINK_KEYS = ['1', '2', '3', '4', '5', '6', '7'];
 const SNACK_KEYS = ['q', 'w', 'e', 'r', 't'];
 
 type DrawerTab = 'stock' | 'staff';
@@ -27,6 +28,14 @@ type DrawerTab = 'stock' | 'staff';
 interface Bubble {
   el: HTMLElement;
   ring: HTMLElement;
+  /** Order shown (guest was tapped) vs. a "?" bubble. */
+  revealed: boolean;
+}
+
+interface Gauge {
+  el: HTMLElement;
+  count: HTMLElement;
+  fill: HTMLElement;
 }
 
 export class Hud {
@@ -42,8 +51,15 @@ export class Hud {
   private readonly muteBtn: HTMLButtonElement;
   // Morning
   private readonly morning: HTMLElement;
-  private readonly barList: HTMLElement;
+  private readonly manager: HTMLElement;
+  private readonly barGrid: HTMLElement;
+  private readonly stockAlert: HTMLElement;
+  private readonly buyBtn: HTMLButtonElement;
+  private readonly openBtn: HTMLButtonElement;
+  private readonly buyBanner: HTMLElement;
   private readonly lotCard: HTMLElement;
+  /** 'manage' = centered frame with every owned bar; 'buy' = frame hidden, pick a vacant lot on the map. */
+  private view: 'manage' | 'buy' = 'manage';
   private readonly drawer: HTMLElement;
   private readonly drawerBody: HTMLElement;
   private readonly lotLabel: HTMLElement;
@@ -55,7 +71,8 @@ export class Hud {
   private readonly timerText: HTMLElement;
   private readonly comboEl: HTMLElement;
   private readonly feverMeter: HTMLElement;
-  private readonly tabs: HTMLElement;
+  private readonly otherBars: HTMLElement;
+  private readonly stockPanel: HTMLElement;
   private readonly bubbleLayer: HTMLElement;
   private readonly tray: HTMLElement;
   private readonly trayStatus: HTMLElement;
@@ -63,9 +80,14 @@ export class Hud {
   private selectedCustomer: string | null = null;
   private pendingDrink: ItemId | null = null;
   private pendingSnack: ItemId | null | undefined = undefined;
+  private pendingKaraoke = false;
+  /** Guests whose order the player has looked at (tapped) tonight. */
+  private readonly revealed = new Set<string>();
   private trayKey = '';
-  private tabsKey = '';
-  private readonly tabEls = new Map<string, { el: HTMLElement; ring: HTMLElement; bang: HTMLElement }>();
+  private otherKey = '';
+  private readonly otherEls = new Map<string, { el: HTMLElement; line: HTMLElement }>();
+  private stockKey = '';
+  private readonly stockEls = new Map<ItemId | 'karaoke', Gauge>();
   // Overlays
   private readonly modalLayer: HTMLElement;
   private readonly toastLayer: HTMLElement;
@@ -107,21 +129,34 @@ export class Hud {
     this.root.append(this.top);
 
     // ---------------------------------------------------------------- morning
-    this.barList = h('div', { class: 'bar-list' });
+    this.barGrid = h('div', { class: 'mgr-grid' });
+    this.stockAlert = h('div', { class: 'stock-alert', role: 'status' });
+    this.buyBtn = h('button', { class: 'btn buy-new', type: 'button', onclick: () => this.setView('buy') });
+    this.openBtn = h('button', { class: 'cta open-night', type: 'button', onclick: () => this.startNight() }, h('span', null, '🌙'), ' Open the bars!');
+    this.manager = h(
+      'section',
+      { class: 'panel manager' },
+      h(
+        'header',
+        { class: 'mgr-head' },
+        h('h2', null, 'Get ready for tonight'),
+        h('p', { class: 'mgr-label' }, '🙋 You work one bar alone. 👥 Pick ', h('b', null, 'staff'), ' for the others and 📦 ', h('b', null, 'stock'), ' for all of them.'),
+      ),
+      this.stockAlert,
+      this.barGrid,
+      h('footer', { class: 'mgr-foot' }, this.buyBtn, this.openBtn),
+    );
+    this.buyBanner = h(
+      'div',
+      { class: 'panel buy-banner' },
+      h('div', null, h('b', null, '🏮 Pick a lot to open a new bar'), h('small', null, 'Tap any shuttered “FOR LEASE” building on the map. Drag to pan, wheel to zoom.')),
+      h('button', { class: 'btn', type: 'button', onclick: () => this.setView('manage') }, '← Back to my bars'),
+    );
     this.lotCard = h('aside', { class: 'panel lot-card' });
     this.drawerBody = h('div', { class: 'drawer-body' });
     this.drawer = h('section', { class: 'drawer' });
     this.lotLabel = h('div', { class: 'lot-label' });
-    const openBtn = h('button', { class: 'cta open-night', type: 'button', onclick: () => this.startNight() }, h('span', null, '🌙'), ' Open the bars!');
-    this.morning = h(
-      'div',
-      { class: 'layer morning' },
-      h('aside', { class: 'panel my-bars' }, h('h3', null, 'My bars'), this.barList, h('p', { class: 'hint' }, 'Tip: tap a lot on the map. Drag to pan, wheel to zoom.')),
-      this.lotCard,
-      this.drawer,
-      this.lotLabel,
-      openBtn,
-    );
+    this.morning = h('div', { class: 'layer morning' }, this.manager, this.buyBanner, this.lotCard, this.drawer, this.lotLabel);
     this.root.append(this.morning);
 
     // ---------------------------------------------------------------- night
@@ -130,7 +165,8 @@ export class Hud {
     this.comboEl = h('div', { class: 'combo' });
     this.feverMeter = h('div', { class: 'fever-meter' });
     for (let i = 0; i < BALANCE.feverStreakThreshold; i++) this.feverMeter.append(h('i'));
-    this.tabs = h('nav', { class: 'bar-tabs' });
+    this.otherBars = h('aside', { class: 'other-bars' });
+    this.stockPanel = h('aside', { class: 'stock-panel' });
     this.bubbleLayer = h('div', { class: 'bubble-layer' });
     this.trayStatus = h('div', { class: 'tray-status' });
     this.tray = h('div', { class: 'tray' });
@@ -138,7 +174,8 @@ export class Hud {
       'div',
       { class: 'layer night' },
       h('div', { class: 'night-top' }, h('div', { class: 'timer' }, this.timerFill, this.timerText), h('div', { class: 'combo-wrap' }, this.comboEl, this.feverMeter)),
-      this.tabs,
+      this.otherBars,
+      this.stockPanel,
       this.bubbleLayer,
       h('div', { class: 'tray-wrap' }, this.trayStatus, this.tray),
       h('button', { class: 'ghost close-early', type: 'button', onclick: () => this.sim.endNight() }, 'Close up early'),
@@ -151,7 +188,7 @@ export class Hud {
 
     this.bindSim();
     this.bindKeys();
-    stage.onLotClick = (slot) => this.selectLot(slot);
+    stage.onLotClick = (slot) => this.onMapClick(slot);
     stage.onCustomerClick = (id) => this.selectCustomer(id);
     this.updateMute();
     this.onPhase();
@@ -171,11 +208,12 @@ export class Hud {
         const rent = this.sim.state.lastRentReport;
         if (rent) this.queueModal(() => this.rentModal(rent));
       }
+      if (e.from === 'TITLE' && e.to === 'MORNING') this.queueModal(() => this.emptyShelvesModal());
       if (e.to === 'VICTORY') this.queueModal(() => this.endModal(true));
       if (e.to === 'GAME_OVER') this.queueModal(() => this.endModal(false));
     });
     bus.on('milestone', (m) => this.toast(m.title, m.text, 'milestone'));
-    for (const ev of ['barPurchased', 'barRenamed', 'restocked', 'staffHired', 'staffFired', 'staffAssigned'] as const) {
+    for (const ev of ['barPurchased', 'barRenamed', 'restocked', 'staffHired', 'staffFired', 'staffAssigned', 'playerBarChanged', 'karaokeInstalled'] as const) {
       bus.on(ev, () => {
         this.morningDirty = true;
       });
@@ -207,14 +245,10 @@ export class Hud {
       else if (key === ' ' || key === 'x') {
         e.preventDefault();
         this.pickSnack(null);
-      } else if (key === 'tab') {
+      } else if (key === 'k') this.pickKaraoke();
+      else if (key === 'tab') {
         e.preventDefault();
         this.cycleCustomer(e.shiftKey ? -1 : 1);
-      } else if (key === 'arrowleft' || key === 'arrowright') {
-        const order = this.sim.state.barOrder;
-        const i = order.indexOf(bar.id);
-        const next = order[(i + (key === 'arrowright' ? 1 : order.length - 1)) % order.length];
-        this.switchBar(next);
       }
     });
   }
@@ -229,8 +263,9 @@ export class Hud {
     this.muteBtn.textContent = this.audio.muted ? '🔇' : '🔊';
   }
 
+  /** At night: the bar the player is working. */
   private activeBar(): BarState | undefined {
-    const id = this.sim.state.activeBarId;
+    const id = this.sim.state.phase === 'NIGHT' ? this.sim.state.playerBarId : this.sim.state.activeBarId;
     return id ? this.sim.state.bars[id] : undefined;
   }
 
@@ -257,15 +292,15 @@ export class Hud {
       this.queueModal(() => this.titleModal());
     }
     if (p === 'MORNING') {
-      this.morningDirty = true;
+      this.setView('manage');
       if (!this.selectedSlot || !this.sim.state.bars[this.selectedSlot]) this.selectLot(this.sim.state.activeBarId);
     }
     if (p === 'NIGHT') {
       this.selectedCustomer = null;
-      this.pendingDrink = null;
-      this.pendingSnack = undefined;
-      this.trayKey = '';
-      this.tabsKey = '';
+      this.resetPicks();
+      this.revealed.clear();
+      this.otherKey = '';
+      this.stockKey = '';
       this.closeDrawer();
       // Morning chatter (restock / hire confirmations) shouldn't linger over the night stage.
       for (const t of this.toastLayer.querySelectorAll('.toast.info, .toast.error')) t.remove();
@@ -274,16 +309,33 @@ export class Hud {
 
   private startNight(): void {
     const st = this.sim.state;
-    const empty = st.barOrder.filter((id) => !Object.values(st.bars[id].inventory).some((q) => (q ?? 0) > 0));
+    const open = st.barOrder.filter((id) => id === st.playerBarId || st.bars[id].staffIds.length > 0);
+    const closed = st.barOrder.filter((id) => !open.includes(id));
+    if (closed.length) this.toast('Staying dark tonight', `${closed.map((id) => st.bars[id].name).join(', ')} has no staff, so it won't open.`, 'error');
+    const empty = open.filter((id) => !Object.values(st.bars[id].inventory).some((q) => (q ?? 0) > 0));
     if (empty.length) this.toast('Heads up', `${empty.map((id) => st.bars[id].name).join(', ')} has no stock — every order there will fail.`, 'error');
     else {
-      const gaps = st.barOrder
+      const gaps = open
         .map((id) => ({ id, out: this.soldOut(id) }))
         .filter((g) => g.out.length);
       if (gaps.length) this.toast('Running on empty', gaps.map((g) => `${st.bars[g.id].name}: no ${g.out.map((i) => ITEMS[i].name).join(', ')}`).join(' · '), 'error');
     }
     this.audio.click();
     this.result(this.sim.startNight());
+  }
+
+  /** Shelf health for one bar: total units, items it can sell but has none of, and items running low. */
+  private stockStatus(barId: string): { total: number; out: ItemId[]; low: { id: ItemId; qty: number }[]; level: 'empty' | 'low' | 'ok' } {
+    const bar = this.sim.state.bars[barId];
+    if (!bar) return { total: 0, out: [], low: [], level: 'ok' };
+    const sellable = [...DRINK_IDS, ...SNACK_IDS].filter((i) => canStock(bar.tier, i));
+    const total = sellable.reduce((a, i) => a + (bar.inventory[i] ?? 0), 0);
+    const out = sellable.filter((i) => (bar.inventory[i] ?? 0) === 0);
+    const low = sellable
+      .map((id) => ({ id, qty: bar.inventory[id] ?? 0 }))
+      .filter((x) => x.qty > 0 && x.qty <= BALANCE.lowStockQty);
+    const level = total === 0 ? 'empty' : low.length || out.length ? 'low' : 'ok';
+    return { total, out, low, level };
   }
 
   /** Menu items this bar can sell but has none of. */
@@ -295,93 +347,226 @@ export class Hud {
 
   // ================================================================ morning
 
+  private setView(view: 'manage' | 'buy'): void {
+    this.view = view;
+    this.morning.dataset.view = view;
+    this.closeDrawer();
+    if (view === 'buy') {
+      // Start with nothing picked so the whole map is in view and every vacant lot is an option.
+      this.selectedSlot = null;
+      this.stage.selectedLot = null;
+    } else if (!this.selectedSlot || !this.sim.state.bars[this.selectedSlot]) {
+      this.selectedSlot = this.sim.state.activeBarId;
+      this.stage.selectedLot = this.selectedSlot;
+    }
+    this.morningDirty = true;
+  }
+
+  private onMapClick(slotId: string | null): void {
+    const owned = slotId ? Boolean(this.sim.state.bars[slotId]) : false;
+    if (this.view === 'buy') {
+      if (slotId && owned) {
+        this.stage.selectedLot = this.selectedSlot;
+        this.toast('Already yours', `${this.sim.state.bars[slotId].name} is one of your bars — pick a “FOR LEASE” lot.`, 'info');
+        return;
+      }
+      this.selectLot(slotId);
+      return;
+    }
+    if (!slotId) {
+      this.stage.selectedLot = this.selectedSlot;
+      return;
+    }
+    if (owned) this.selectLot(slotId);
+    else {
+      this.setView('buy');
+      this.selectLot(slotId);
+    }
+  }
+
   private selectLot(slotId: string | null): void {
+    if (slotId === this.selectedSlot) {
+      this.stage.selectedLot = slotId;
+      return;
+    }
     this.selectedSlot = slotId;
     this.stage.selectedLot = slotId;
     if (slotId && this.sim.state.bars[slotId]) this.sim.setActiveBar(slotId);
     else if (this.drawerTab) this.closeDrawer();
+    if (slotId && this.view === 'manage') this.stage.district.focus(slotId);
     this.morningDirty = true;
     if (slotId) this.audio.click();
   }
 
   private renderMorning(): void {
     const st = this.sim.state;
-    // Bar list
-    this.barList.replaceChildren(
-      ...st.barOrder.map((id) => {
-        const bar = st.bars[id];
-        const stock = Object.values(bar.inventory).reduce((a, b) => (a ?? 0) + (b ?? 0), 0) ?? 0;
-        return h(
-          'button',
-          { class: `bar-chip ${this.selectedSlot === id ? 'active' : ''}`, type: 'button', dataset: { bar: id }, onclick: () => this.selectLot(id) },
-          h('b', null, bar.name),
-          h('small', null, `${BAR_TIERS[bar.tier].name} · ${bar.staffIds.length}/${BAR_TIERS[bar.tier].staffSlots} staff · ${stock} stock`),
-          stock === 0 ? h('i', { class: 'warn-dot', title: 'No stock' }, '!') : this.soldOut(id).length ? h('i', { class: 'warn-dot low', title: 'Some items sold out' }, '!') : null,
-        );
-      }),
-      h('div', { class: 'district-count' }, `District: ${st.barOrder.length}/${DISTRICT_SLOTS.length} lots`),
+    const buying = this.view === 'buy';
+    const drawerOpen = this.drawerTab !== null;
+    this.manager.hidden = buying;
+    this.buyBanner.hidden = !buying || drawerOpen;
+    this.openBtn.hidden = buying;
+
+    // ---- Manager frame: one card per owned bar
+    this.barGrid.replaceChildren(...st.barOrder.map((id) => this.barCard(st.bars[id])));
+    // Stock never refills by itself: call out every bar with empty or thin shelves.
+    const shelves = st.barOrder.map((id) => ({ id, s: this.stockStatus(id) }));
+    const empty = shelves.filter((x) => x.s.level === 'empty');
+    const low = shelves.filter((x) => x.s.level === 'low' && x.s.low.length);
+    const nm = (xs: typeof shelves) => xs.map((x) => st.bars[x.id].name).join(', ');
+    this.stockAlert.hidden = !empty.length && !low.length;
+    this.stockAlert.className = `stock-alert ${empty.length ? 'bad' : 'warn'}`;
+    this.stockAlert.replaceChildren(
+      h('span', { class: 'sa-icon' }, empty.length ? '📦' : '⚠️'),
+      h(
+        'span',
+        null,
+        empty.length ? h('b', null, `Empty shelves: ${nm(empty)}. `) : null,
+        low.length ? h('b', null, `Running low: ${nm(low)}. `) : null,
+        'Stock doesn’t refill overnight — tap ',
+        h('b', null, '📦 Stock'),
+        ' to buy drinks & snacks before opening.',
+      ),
+    );
+    this.barGrid.dataset.count = String(Math.min(st.barOrder.length, 4));
+    const vacant = DISTRICT_SLOTS.length - st.barOrder.length;
+    const cheapest = DISTRICT_SLOTS.filter((s) => !st.bars[s.id]).reduce((m, s) => Math.min(m, BAR_TIERS[s.tier].purchasePrice), Infinity);
+    this.buyBtn.disabled = vacant === 0;
+    this.buyBtn.replaceChildren(
+      h('span', null, vacant === 0 ? '👑 The whole district is yours' : '＋ Buy a new bar'),
+      h('small', null, vacant === 0 ? `${st.barOrder.length}/${DISTRICT_SLOTS.length} lots` : `${vacant} lot${vacant === 1 ? '' : 's'} for lease · from ${yen(cheapest)}`),
     );
 
-    // Lot card
-    const slot = this.selectedSlot ? getSlot(this.selectedSlot) : undefined;
-    this.lotCard.hidden = !slot;
-    if (slot) {
+    // ---- Buy mode: lot card for the picked vacant lot
+    const slot = buying && this.selectedSlot ? getSlot(this.selectedSlot) : undefined;
+    this.lotCard.hidden = !slot || Boolean(st.bars[slot.id]);
+    if (slot && !st.bars[slot.id]) {
       const tier = BAR_TIERS[slot.tier];
-      const bar = st.bars[slot.id];
-      const facts = h(
-        'ul',
-        { class: 'facts' },
-        h('li', null, '💺 ', h('b', null, String(tier.seats)), ' seats'),
-        h('li', null, '👥 ', h('b', null, String(tier.staffSlots)), ' staff slots'),
-        h('li', null, '🏮 Rent ', h('b', null, yen(tier.weeklyRent)), '/wk'),
-        h('li', null, '🍸 Sells ', ...tier.itemTiers.map((t) => h('span', { class: 'tier-tag', style: `--c:${TIER_COLORS[t]}` }, t))),
-      );
-      const nameInput = h('input', { class: 'name-input', maxLength: BALANCE.maxBarNameLength, placeholder: slot.defaultName, value: bar ? bar.name : '' });
-      if (bar) {
-        const commit = () => {
-          if (nameInput.value.trim() && nameInput.value !== bar.name) {
-            this.result(this.sim.renameBar(bar.id, nameInput.value));
-            this.audio.click();
-          }
-        };
-        nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && nameInput.blur());
-        nameInput.addEventListener('blur', commit);
-        this.lotCard.replaceChildren(
-          h('div', { class: 'card-kicker' }, `${tier.name} · ${slot.address}`),
-          h('label', { class: 'field' }, h('span', null, 'Bar name ✏️'), nameInput),
-          facts,
-          h('div', { class: 'row' },
-            h('button', { class: 'btn', type: 'button', onclick: () => this.openDrawer('stock') }, '📦 Stock'),
-            h('button', { class: 'btn', type: 'button', onclick: () => this.openDrawer('staff') }, '👥 Staff'),
-          ),
-        );
-      } else {
-        const can = st.cash >= tier.purchasePrice;
-        this.lotCard.replaceChildren(
-          h('div', { class: 'card-kicker' }, `For lease · ${slot.address}`),
-          h('h2', null, tier.name),
-          facts,
-          h('label', { class: 'field' }, h('span', null, 'Name your new bar'), nameInput),
-          h(
-            'button',
-            {
-              class: 'cta buy',
-              type: 'button',
-              disabled: !can,
-              onclick: () => {
-                if (this.result(this.sim.buyBar(slot.id, nameInput.value || slot.defaultName))) {
-                  this.audio.purchase();
-                  this.selectLot(slot.id);
-                }
-              },
+      const nameInput = h('input', { class: 'name-input', maxLength: BALANCE.maxBarNameLength, placeholder: slot.defaultName, value: '' });
+      const can = st.cash >= tier.purchasePrice;
+      this.lotCard.replaceChildren(
+        h('div', { class: 'card-kicker' }, `For lease · ${slot.address}`),
+        h('h2', null, tier.name),
+        this.lotFacts(slot.tier),
+        h('label', { class: 'field' }, h('span', null, 'Name your new bar'), nameInput),
+        h(
+          'button',
+          {
+            class: 'cta buy',
+            type: 'button',
+            disabled: !can,
+            onclick: () => {
+              if (this.result(this.sim.buyBar(slot.id, nameInput.value || slot.defaultName))) {
+                this.audio.purchase();
+                this.setView('manage');
+                this.selectLot(slot.id);
+              }
             },
-            `Open here · ${yen(tier.purchasePrice)}`,
-          ),
-          h('p', { class: 'hint warn', hidden: can }, `You need ${yen(tier.purchasePrice - st.cash)} more.`),
-        );
-      }
+          },
+          `Open here · ${yen(tier.purchasePrice)}`,
+        ),
+        h('p', { class: 'hint warn', hidden: can }, `You need ${yen(tier.purchasePrice - st.cash)} more.`),
+      );
     }
     if (this.drawerTab) this.renderDrawer();
+  }
+
+  private lotFacts(tierId: BarState['tier']): HTMLElement {
+    const tier = BAR_TIERS[tierId];
+    return h(
+      'ul',
+      { class: 'facts' },
+      h('li', null, '💺 ', h('b', null, String(tier.seats)), ' seats'),
+      h('li', null, '👥 ', h('b', null, String(tier.staffSlots)), ' staff slots'),
+      h('li', null, '🏮 Rent ', h('b', null, yen(tier.weeklyRent)), '/wk'),
+      h('li', null, '🍸 Sells ', ...tier.itemTiers.map((t) => h('span', { class: 'tier-tag', style: `--c:${TIER_COLORS[t]}` }, t))),
+    );
+  }
+
+  private barCard(bar: BarState): HTMLElement {
+    const st = this.sim.state;
+    const tier = BAR_TIERS[bar.tier];
+    const slot = getSlot(bar.id);
+    const staff = bar.staffIds.map((id) => st.roster[id]).filter((s): s is StaffMember => Boolean(s));
+    const ss = this.stockStatus(bar.id);
+    const stockState = ss.level === 'empty' ? 'bad' : ss.level === 'low' ? 'warn' : 'ok';
+    const names = (ids: ItemId[]) => (ids.length > 3 ? `${ids.length} items` : ids.map((i) => ITEMS[i].name).join(', '));
+    const stockLines: HTMLElement[] =
+      ss.level === 'empty'
+        ? [h('li', { class: 'bad' }, '📦 Empty shelves — buy stock!')]
+        : [
+            ...(ss.low.length
+              ? [h('li', { class: 'warn', title: ss.low.map((l) => `${ITEMS[l.id].name}: ${l.qty} left`).join('\n') }, `⚠️ Low: ${ss.low.map((l) => `${ITEMS[l.id].name} ${l.qty}`).join(' · ')}`)]
+              : []),
+            ...(ss.out.length ? [h('li', { class: 'warn', title: ss.out.map((i) => ITEMS[i].name).join(', ') }, `🚫 Out of ${names(ss.out)}`)] : []),
+            ...(ss.level === 'ok' ? [h('li', { class: 'ok' }, `📦 ${ss.total} items stocked`)] : []),
+          ];
+    const mine = bar.id === st.playerBarId;
+    const staffState = mine || staff.length ? 'ok' : 'bad';
+
+    const nameInput = h('input', { class: 'mgr-name', maxLength: BALANCE.maxBarNameLength, value: bar.name, title: 'Rename this bar', 'aria-label': 'Bar name' });
+    const commit = () => {
+      if (nameInput.value.trim() && nameInput.value !== bar.name) {
+        this.result(this.sim.renameBar(bar.id, nameInput.value));
+        this.audio.click();
+      } else nameInput.value = bar.name;
+      this.morningDirty = true;
+    };
+    nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && nameInput.blur());
+    nameInput.addEventListener('blur', commit);
+
+    const faces = mine
+      ? h('div', { class: 'mgr-faces' }, h('span', { class: 'mgr-face you', title: 'You work this bar alone' }, 'YOU'))
+      : h(
+          'div',
+          { class: 'mgr-faces' },
+          ...staff.map((s) => this.staffPortrait(s, 'mgr-face')),
+          ...Array.from({ length: tier.staffSlots - staff.length }, () => h('span', { class: 'mgr-face empty', title: 'Empty staff slot' }, '+')),
+        );
+    const workHere = () => {
+      const moved = staff.length;
+      if (this.result(this.sim.setPlayerBar(bar.id))) {
+        this.audio.click();
+        this.toast('You’ll work here tonight', moved ? `${bar.name}: ${moved} staff went back to your roster — assign them to another bar.` : `${bar.name} is your bar tonight.`, 'info');
+      }
+    };
+    const open = (tab: DrawerTab) => {
+      this.selectLot(bar.id);
+      this.openDrawer(tab);
+    };
+    return h(
+      'article',
+      {
+        class: `mgr-card ${this.selectedSlot === bar.id ? 'active' : ''} stock-${ss.level}`,
+        dataset: { bar: bar.id },
+        onclick: (e: Event) => {
+          if (!(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLButtonElement)) this.selectLot(bar.id);
+        },
+      },
+      ss.level === 'ok' ? null : h('span', { class: `stock-ribbon ${ss.level}` }, ss.level === 'empty' ? '📦 NO STOCK' : '⚠️ LOW STOCK'),
+      h('div', { class: 'mgr-card-head' }, nameInput, h('span', { class: 'mgr-edit', 'aria-hidden': 'true' }, '✏️'), mine ? h('span', { class: 'you-badge' }, '🙋 You') : null),
+      h('div', { class: 'card-kicker' }, `${tier.name}${slot ? ` · ${slot.address}` : ''}`),
+      faces,
+      h(
+        'ul',
+        { class: 'checklist' },
+        h(
+          'li',
+          { class: staffState },
+          mine ? '🙋 You serve here — solo shift' : staff.length ? `👥 ${staff.length}/${tier.staffSlots} staff run it` : '👥 No staff — closed tonight!',
+        ),
+        ...stockLines,
+        bar.hasKaraoke ? h('li', { class: 'ok' }, '🎤 Karaoke installed') : null,
+      ),
+      h(
+        'div',
+        { class: 'mgr-actions' },
+        mine
+          ? h('button', { class: 'btn ghost', type: 'button', title: 'Hire staff here for your other bars', onclick: () => open('staff') }, '👥 Hire')
+          : h('button', { class: `btn ${staffState === 'ok' ? '' : 'primary'}`, type: 'button', onclick: () => open('staff') }, '👥 Staff'),
+        h('button', { class: `btn ${stockState === 'ok' ? '' : 'primary'} ${ss.level === 'empty' ? 'pulse' : ''}`, type: 'button', onclick: () => open('stock') }, '📦 Stock'),
+      ),
+      mine || st.barOrder.length < 2 ? null : h('button', { class: 'btn small ghost work-here', type: 'button', onclick: workHere }, '🙋 Work here tonight instead'),
+    );
   }
 
   private openDrawer(tab: DrawerTab): void {
@@ -389,6 +574,7 @@ export class Hud {
     this.drawer.classList.add('open');
     this.morning.classList.add('drawer-open');
     this.audio.click();
+    this.morningDirty = true;
     this.renderDrawer();
   }
 
@@ -396,6 +582,7 @@ export class Hud {
     this.drawerTab = null;
     this.drawer.classList.remove('open');
     this.morning.classList.remove('drawer-open');
+    this.morningDirty = true;
   }
 
   private renderDrawer(): void {
@@ -409,13 +596,24 @@ export class Hud {
     const head = h(
       'div',
       { class: 'drawer-head' },
-      h('b', null, bar.name),
+      this.sim.state.barOrder.length > 1 ? this.barSwitch(bar.id) : h('b', null, bar.name),
       tabBtn('stock', '📦 Stock'),
       tabBtn('staff', '👥 Staff'),
       h('button', { class: 'icon-btn', type: 'button', title: 'Close', onclick: () => this.closeDrawer() }, '✕'),
     );
     this.drawerBody.replaceChildren(this.drawerTab === 'stock' ? this.stockView(bar) : this.staffView(bar));
     this.drawer.replaceChildren(head, this.drawerBody);
+  }
+
+  /** Bar picker in the drawer header so staff/stock can be set bar after bar without closing it. */
+  private barSwitch(current: string): HTMLElement {
+    const st = this.sim.state;
+    const sel = h('select', { class: 'bar-switch', 'aria-label': 'Choose bar' }, ...st.barOrder.map((id) => h('option', { value: id, selected: id === current }, st.bars[id].name)));
+    sel.addEventListener('change', () => {
+      this.selectLot(sel.value);
+      this.renderDrawer();
+    });
+    return sel;
   }
 
   private stockView(bar: BarState): HTMLElement {
@@ -456,6 +654,7 @@ export class Hud {
     return h(
       'div',
       { class: 'stock-view' },
+      this.karaokeCard(bar),
       h('div', { class: 'row quick' }, h('span', null, 'Quick fill:'), ...[10, 20, 30].map((n) => h('button', { class: 'btn small', type: 'button', onclick: () => fillTo(n) }, `to ${n} each`))),
       h('h4', null, '🍹 Drinks ', h('small', null, '(never spoil)')),
       h('div', { class: 'item-grid' }, ...DRINK_IDS.map(card)),
@@ -464,8 +663,38 @@ export class Hud {
     );
   }
 
+  private karaokeCard(bar: BarState): HTMLElement {
+    const st = this.sim.state;
+    const cost = BALANCE.karaokeInstallCost;
+    return h(
+      'div',
+      { class: `karaoke-card ${bar.hasKaraoke ? 'owned' : ''}` },
+      img(karaokeIconUrl(64), 'item-icon'),
+      h(
+        'div',
+        null,
+        h('b', null, bar.hasKaraoke ? '🎤 Karaoke installed' : '🎤 Karaoke machine'),
+        h('small', null, `Some guests want to sing (${yen(BALANCE.karaokeFee)} a session) and walk out if there's no machine. One singer at a time, ${BALANCE.karaokeSessionSec}s each.`),
+      ),
+      bar.hasKaraoke
+        ? null
+        : h(
+            'button',
+            {
+              class: 'btn primary',
+              type: 'button',
+              disabled: st.cash < cost,
+              onclick: () => {
+                if (this.result(this.sim.buyKaraoke(bar.id))) this.audio.purchase();
+              },
+            },
+            `Install · ${yen(cost)}`,
+          ),
+    );
+  }
+
   private staffPortrait(s: StaffMember, cls = 'staff-portrait'): HTMLImageElement {
-    return img(portraitUrl({ kind: 'staff', level: s.level, look: s.look, seed: hashId(s.id) }), cls, s.name);
+    return img(portraitUrl({ kind: 'staff', level: s.level, look: s.look, seed: hashId(s.id), face: s.face }), cls, s.name);
   }
 
   private statBar(label: string, value: number, color: string): HTMLElement {
@@ -491,17 +720,27 @@ export class Hud {
   private staffView(bar: BarState): HTMLElement {
     const st = this.sim.state;
     const slots = BAR_TIERS[bar.tier].staffSlots;
+    const mine = bar.id === st.playerBarId;
     const here = bar.staffIds.map((id) => st.roster[id]).filter((s): s is StaffMember => Boolean(s));
     const roster = Object.values(st.roster).filter((s) => s.assignedBarId !== bar.id);
     const act = (r: ActionResult<unknown>) => {
       if (this.result(r)) this.audio.click();
     };
-    const working = h(
+    const working = mine
+      ? h(
+          'div',
+          { class: 'staff-col' },
+          h('h4', null, `${bar.name} tonight`),
+          h('div', { class: 'empty-slot you-note' }, h('b', null, '🙋 This is your bar — you work it alone.'), h('br'), 'Staff can only run your other bars. Hire here, then assign them from another bar’s Staff tab.'),
+        )
+      : h(
       'div',
       { class: 'staff-col' },
       h('h4', null, `Working at ${bar.name} tonight (${here.length}/${slots})`),
       ...here.map((s) => this.staffCard(s, [h('button', { class: 'btn small', type: 'button', onclick: () => act(this.sim.unassignStaff(s.id)) }, 'Send home')])),
-      ...Array.from({ length: slots - here.length }, () => h('div', { class: 'empty-slot' }, 'Empty slot — you serve solo here')),
+      ...Array.from({ length: slots - here.length }, (_, i) =>
+        h('div', { class: 'empty-slot' }, here.length === 0 && i === 0 ? '⚠️ No staff — this bar stays closed tonight' : 'Empty slot'),
+      ),
     );
     const rosterCol = h(
       'div',
@@ -511,7 +750,9 @@ export class Hud {
       ...roster.map((s) => {
         const where = s.assignedBarId ? st.bars[s.assignedBarId]?.name : null;
         return this.staffCard(s, [
-          h('button', { class: 'btn small', type: 'button', disabled: here.length >= slots, onclick: () => act(this.sim.assignStaff(bar.id, s.id)) }, where ? `Move here (from ${where})` : 'Assign here'),
+          mine
+            ? h('small', null, where ? `Runs ${where}` : 'Not assigned yet')
+            : h('button', { class: 'btn small', type: 'button', disabled: here.length >= slots, onclick: () => act(this.sim.assignStaff(bar.id, s.id)) }, where ? `Move here (from ${where})` : 'Assign here'),
           h('button', { class: 'btn small ghost', type: 'button', onclick: () => act(this.sim.fireStaff(s.id)) }, 'Let go'),
         ]);
       }),
@@ -532,7 +773,7 @@ export class Hud {
                 const r = this.sim.hireStaff(c.id);
                 if (this.result(r) && r.ok) {
                   this.audio.register(hireFee(c));
-                  if (here.length < slots) this.sim.assignStaff(bar.id, r.value.staffId);
+                  if (!mine && here.length < slots) this.sim.assignStaff(bar.id, r.value.staffId);
                 }
               },
             },
@@ -561,23 +802,25 @@ export class Hud {
 
   // ================================================================ night
 
-  private switchBar(barId: string): void {
-    if (barId === this.sim.state.activeBarId) return;
-    this.sim.setActiveBar(barId);
-    this.selectedCustomer = null;
-    this.pendingDrink = null;
-    this.pendingSnack = undefined;
-    this.trayKey = '';
-    this.audio.click();
-  }
-
+  /** Guests at the bar the player is working tonight. */
   private customersHere(): Customer[] {
     const st = this.sim.state;
-    return (st.night?.customers ?? []).filter((c) => c.barId === st.activeBarId);
+    return (st.night?.customers ?? []).filter((c) => c.barId === st.playerBarId);
   }
 
+  private resetPicks(): void {
+    this.pendingDrink = null;
+    this.pendingSnack = undefined;
+    this.pendingKaraoke = false;
+    this.trayKey = '';
+  }
+
+  /** Tapping a guest reveals their order (and patience) and makes them the serve target. */
   private selectCustomer(id: string): void {
+    if (id !== this.selectedCustomer) this.resetPicks();
     this.selectedCustomer = id;
+    this.revealed.add(id);
+    this.trayKey = '';
     this.audio.click();
   }
 
@@ -585,43 +828,75 @@ export class Hud {
     const list = this.customersHere();
     if (!list.length) return;
     const i = list.findIndex((c) => c.id === this.selectedCustomer);
-    this.selectedCustomer = list[(i + dir + list.length) % list.length].id;
+    this.selectCustomer(list[(i + dir + list.length) % list.length].id);
   }
 
-  private ensureSelection(): Customer | undefined {
-    const list = this.customersHere();
-    let c = list.find((x) => x.id === this.selectedCustomer);
-    if (!c && list.length) {
-      // Auto-target the most impatient guest so the player can just tap drink + snack.
-      c = list.reduce((a, b) => (b.patience < a.patience ? b : a));
-      this.selectedCustomer = c.id;
-      this.pendingDrink = null;
-      this.pendingSnack = undefined;
+  /** The selected guest, if still waiting. No auto-targeting: the player picks who to serve first. */
+  private currentCustomer(): Customer | undefined {
+    const c = this.customersHere().find((x) => x.id === this.selectedCustomer);
+    if (!c && this.selectedCustomer) {
+      this.selectedCustomer = null;
+      this.resetPicks();
     }
-    if (!c) this.selectedCustomer = null;
     return c;
   }
 
+  private karaokeBusy(): number {
+    const st = this.sim.state;
+    return st.playerBarId ? (st.night?.karaokeBusy[st.playerBarId] ?? 0) : 0;
+  }
+
+  /** Nudge the player to pick a guest before choosing items. */
+  private needGuest(): boolean {
+    if (this.currentCustomer()) return true;
+    this.trayStatus.classList.remove('nudge');
+    void this.trayStatus.offsetWidth;
+    this.trayStatus.classList.add('nudge');
+    this.audio.buzzer();
+    return false;
+  }
+
   private pickDrink(id: ItemId): void {
+    if (!this.needGuest()) return;
     this.audio.iceShake();
     this.pendingDrink = this.pendingDrink === id ? null : id;
     this.trySubmit();
   }
 
   private pickSnack(id: ItemId | null): void {
+    if (!this.needGuest()) return;
     this.audio.click();
     this.pendingSnack = this.pendingSnack === id ? undefined : id;
     this.trySubmit();
   }
 
+  private pickKaraoke(): void {
+    const bar = this.activeBar();
+    if (!bar?.hasKaraoke || !this.needGuest()) return;
+    const busy = this.karaokeBusy();
+    if (busy > 0 && !this.pendingKaraoke) {
+      this.toast('🎤 Mic is busy', `Someone is singing — free in ${Math.ceil(busy)}s.`, 'info');
+      this.audio.buzzer();
+      return;
+    }
+    this.audio.click();
+    this.pendingKaraoke = !this.pendingKaraoke;
+    this.trySubmit();
+  }
+
   private trySubmit(): void {
     this.trayKey = '';
-    const c = this.ensureSelection();
+    const c = this.currentCustomer();
     if (!c || !this.pendingDrink || this.pendingSnack === undefined) return;
-    const r = this.sim.serveCustomer(c.barId, c.id, this.pendingDrink, this.pendingSnack);
-    this.pendingDrink = null;
-    this.pendingSnack = undefined;
+    // A karaoke order isn't complete until the mic is picked too.
+    if (c.order.karaoke && !this.pendingKaraoke) return;
+    const r = this.sim.serveCustomer(c.barId, c.id, this.pendingDrink, this.pendingSnack, this.pendingKaraoke);
+    if (r.ok && r.value.outcome === 'karaoke_busy') {
+      this.toast('🎤 Mic is busy', 'Wait for the current singer to finish.', 'info');
+      return;
+    }
     this.selectedCustomer = null;
+    this.resetPicks();
     if (!r.ok) {
       this.result(r);
       return;
@@ -639,57 +914,121 @@ export class Hud {
     this.comboEl.classList.add('pop');
   }
 
-  private renderTabs(): void {
+  /** Read-only status of the bars your staff are running tonight. */
+  private renderOtherBars(): void {
     const st = this.sim.state;
     const night = st.night;
     if (!night) return;
-    // Rebuild buttons only when the set of bars / names / staff changes; live values update in place
-    // so a click is never lost to a mid-click DOM swap.
-    const structKey = st.barOrder.map((id) => `${id}:${st.bars[id].name}:${st.bars[id].staffIds.length}`).join('|');
-    if (structKey !== this.tabsKey) {
-      this.tabsKey = structKey;
-      this.tabEls.clear();
-      this.tabs.replaceChildren(
-        ...st.barOrder.map((id) => {
+    const others = st.barOrder.filter((id) => id !== st.playerBarId);
+    this.otherBars.hidden = others.length === 0;
+    const key = others.map((id) => `${id}:${st.bars[id].name}`).join('|');
+    if (key !== this.otherKey) {
+      this.otherKey = key;
+      this.otherEls.clear();
+      this.otherBars.replaceChildren(
+        h('h4', null, 'Run by your staff'),
+        ...others.map((id) => {
           const bar = st.bars[id];
-          const staffN = bar.staffIds.length;
-          const ring = h('span', { class: 'p-ring' });
-          const bang = h('b', { class: 'bang' }, '!');
+          const closed = night.stats[id]?.closed ?? true;
+          const line = h('small');
           const el = h(
-            'button',
-            { class: 'bar-tab', type: 'button', dataset: { bar: id }, onclick: () => this.switchBar(id) },
-            ring,
-            h('span', { class: 'tab-name' }, bar.name),
-            staffN ? h('small', null, `👥${staffN}`) : h('small', { class: 'solo' }, 'solo'),
-            bang,
+            'div',
+            { class: `other-bar ${closed ? 'closed' : ''}`, dataset: { bar: id } },
+            h('b', null, bar.name),
+            closed ? h('small', null, '🌑 Closed — no staff') : line,
           );
-          this.tabEls.set(id, { el, ring, bang });
+          this.otherEls.set(id, { el, line });
           return el;
         }),
       );
     }
-    this.tabs.hidden = st.barOrder.length < 2;
-    for (const id of st.barOrder) {
-      const t = this.tabEls.get(id);
+    for (const id of others) {
+      const t = this.otherEls.get(id);
+      const stats = night.stats[id];
+      if (!t || !stats || stats.closed) continue;
+      const waiting = night.customers.filter((c) => c.barId === id).length;
+      const text = `👥${st.bars[id].staffIds.length} · ✅ ${stats.served} served · ⏳ ${waiting} waiting · ${yen(stats.revenue + stats.tips)}`;
+      if (t.line.textContent !== text) t.line.textContent = text;
+    }
+  }
+
+  /** Right-hand stock list: "N remaining" plus a bar that drains as the night goes on. */
+  private renderStock(): void {
+    const st = this.sim.state;
+    const bar = this.activeBar();
+    const night = st.night;
+    if (!bar || !night) return;
+    const items = [...DRINK_IDS, ...SNACK_IDS].filter((id) => canStock(bar.tier, id));
+    const key = `${bar.id}|${bar.hasKaraoke}`;
+    if (key !== this.stockKey) {
+      this.stockKey = key;
+      this.stockEls.clear();
+      const row = (id: ItemId) => {
+        const count = h('span', { class: 'sp-count' });
+        const fill = h('i', { class: 'sp-fill' });
+        const el = h(
+          'div',
+          { class: 'sp-row', dataset: { item: id } },
+          img(itemIconUrl(id, 48), 'sp-icon'),
+          h('div', { class: 'sp-main' }, h('div', { class: 'sp-line' }, h('b', null, ITEMS[id].name), count), h('div', { class: 'sp-bar' }, fill)),
+        );
+        this.stockEls.set(id, { el, count, fill });
+        return el;
+      };
+      const children: HTMLElement[] = [
+        h('h4', null, '🍹 Drinks'),
+        ...items.filter((id) => ITEMS[id].kind === 'drink').map(row),
+        h('h4', null, '🍢 Snacks'),
+        ...items.filter((id) => ITEMS[id].kind === 'snack').map(row),
+      ];
+      if (bar.hasKaraoke) {
+        const count = h('span', { class: 'sp-count' });
+        const fill = h('i', { class: 'sp-fill' });
+        const el = h(
+          'div',
+          { class: 'sp-row karaoke' },
+          img(karaokeIconUrl(48), 'sp-icon'),
+          h('div', { class: 'sp-main' }, h('div', { class: 'sp-line' }, h('b', null, 'Karaoke'), count), h('div', { class: 'sp-bar' }, fill)),
+        );
+        this.stockEls.set('karaoke', { el, count, fill });
+        children.push(h('h4', null, '🎤 Karaoke'), el);
+      }
+      this.stockPanel.replaceChildren(...children);
+    }
+    const start = night.startStock[bar.id] ?? {};
+    for (const id of items) {
+      const t = this.stockEls.get(id);
       if (!t) continue;
-      const list = night.customers.filter((c) => c.barId === id);
-      const minP = list.reduce((m, c) => Math.min(m, c.patience / c.maxPatience), 1);
-      const alert = list.some((c) => c.patience / c.maxPatience < 0.35);
-      t.el.classList.toggle('active', st.activeBarId === id);
-      t.el.classList.toggle('alert', alert);
-      t.bang.hidden = !alert;
-      const n = String(list.length);
-      if (t.ring.textContent !== n) t.ring.textContent = n;
-      const pct = `${Math.round(minP * 100)}%`;
-      if (t.ring.style.getPropertyValue('--p') !== pct) t.ring.style.setProperty('--p', pct);
+      const qty = bar.inventory[id] ?? 0;
+      const frac = qty / Math.max(1, start[id] ?? 0, qty);
+      const text = qty === 0 ? 'Sold out' : `${qty} remaining`;
+      if (t.count.textContent !== text) {
+        t.count.textContent = text;
+        t.count.dataset.n = String(qty); // compact count on phones
+      }
+      t.fill.style.transform = `scaleX(${frac.toFixed(3)})`;
+      t.el.classList.toggle('low', qty > 0 && (qty <= 3 || frac < 0.25));
+      t.el.classList.toggle('out', qty === 0);
+    }
+    const k = this.stockEls.get('karaoke');
+    if (k) {
+      const busy = this.karaokeBusy();
+      const text = busy > 0 ? `In use · ${Math.ceil(busy)}s` : 'Free';
+      if (k.count.textContent !== text) {
+        k.count.textContent = text;
+        k.count.dataset.n = busy > 0 ? `${Math.ceil(busy)}s` : 'free';
+      }
+      k.fill.style.transform = `scaleX(${(busy > 0 ? 1 - busy / BALANCE.karaokeSessionSec : 1).toFixed(3)})`;
+      k.el.classList.toggle('busy', busy > 0);
     }
   }
 
   private renderTray(): void {
     const bar = this.activeBar();
     if (!bar) return;
-    const c = this.ensureSelection();
-    const key = `${bar.id}|${JSON.stringify(bar.inventory)}|${this.pendingDrink}|${String(this.pendingSnack)}|${c?.id ?? ''}`;
+    const c = this.currentCustomer();
+    const busy = Math.ceil(this.karaokeBusy());
+    const key = `${bar.id}|${JSON.stringify(bar.inventory)}|${this.pendingDrink}|${String(this.pendingSnack)}|${this.pendingKaraoke}|${c?.id ?? ''}|${busy}|${this.customersHere().length > 0}`;
     if (key === this.trayKey) return;
     this.trayKey = key;
     const drinks = DRINK_IDS.filter((id) => canStock(bar.tier, id));
@@ -712,25 +1051,45 @@ export class Hud {
         h('span', { class: 'qty' }, String(qty)),
       );
     };
+    const extras: HTMLElement[] = [
+      h('button', { class: `tray-btn none ${this.pendingSnack === null ? 'sel' : ''}`, type: 'button', title: 'No snack (Space)', onclick: () => this.pickSnack(null) }, h('span', { class: 'none-icon' }, '🚫'), h('kbd', null, '␣')),
+    ];
+    if (bar.hasKaraoke) {
+      extras.push(
+        h(
+          'button',
+          {
+            class: `tray-btn karaoke ${this.pendingKaraoke ? 'sel' : ''} ${busy > 0 ? 'busy' : ''}`,
+            type: 'button',
+            dataset: { item: 'karaoke' },
+            title: busy > 0 ? `Karaoke in use (${busy}s)` : 'Karaoke (K)',
+            onclick: () => this.pickKaraoke(),
+          },
+          img(karaokeIconUrl(72), 'tray-icon'),
+          h('kbd', null, 'K'),
+          busy > 0 ? h('span', { class: 'qty' }, `${busy}s`) : null,
+        ),
+      );
+    }
     this.tray.replaceChildren(
       h('div', { class: 'tray-row' }, h('span', { class: 'tray-label' }, 'Drinks'), ...drinks.map((id, i) => btn(id, DRINK_KEYS[i], 'drink'))),
-      h(
-        'div',
-        { class: 'tray-row' },
-        h('span', { class: 'tray-label' }, 'Snacks'),
-        ...snacks.map((id, i) => btn(id, SNACK_KEYS[i], 'snack')),
-        h('button', { class: `tray-btn none ${this.pendingSnack === null ? 'sel' : ''}`, type: 'button', title: 'No snack (Space)', onclick: () => this.pickSnack(null) }, h('span', { class: 'none-icon' }, '🚫'), h('kbd', null, '␣')),
-      ),
+      h('div', { class: 'tray-row' }, h('span', { class: 'tray-label' }, 'Snacks'), ...snacks.map((id, i) => btn(id, SNACK_KEYS[i], 'snack')), ...extras),
     );
     if (c) {
       const a = ARCHETYPES[c.archetypeId];
-      this.trayStatus.replaceChildren(
+      const parts: (Node | string)[] = [
         h('b', null, `${a.moodCue} ${a.name}`),
         ' — ',
         this.pendingDrink ? h('span', null, ITEMS[this.pendingDrink].name) : h('i', null, 'pick a drink'),
         ' + ',
         this.pendingSnack === undefined ? h('i', null, 'snack or 🚫') : h('span', null, this.pendingSnack ? ITEMS[this.pendingSnack].name : 'no snack'),
-      );
+      ];
+      if (c.order.karaoke || this.pendingKaraoke) {
+        parts.push(' + ', this.pendingKaraoke ? h('span', null, '🎤 karaoke') : busy > 0 ? h('i', null, `🎤 mic free in ${busy}s`) : h('i', null, '🎤 karaoke'));
+      }
+      this.trayStatus.replaceChildren(...parts);
+    } else if (this.customersHere().length) {
+      this.trayStatus.replaceChildren(h('b', null, '👆 Tap a guest to see their order'), h('i', null, ' — who has waited longest?'));
     } else this.trayStatus.replaceChildren(h('i', null, 'Waiting for guests… ✨'));
   }
 
@@ -741,37 +1100,22 @@ export class Hud {
       const pos = this.stage.project(c.id);
       if (!pos) continue;
       seen.add(c.id);
+      const revealed = this.revealed.has(c.id);
       let b = this.bubbles.get(c.id);
+      if (b && b.revealed !== revealed) {
+        b.el.remove();
+        this.bubbles.delete(c.id);
+        b = undefined;
+      }
       if (!b) {
-        const ring = h('div', { class: 'patience' });
-        const icons = h(
-          'div',
-          { class: 'order' },
-          img(itemIconUrl(c.order.drinkId, 72), 'order-icon', ITEMS[c.order.drinkId].name),
-          c.order.snackId ? h('span', { class: 'plus' }, '+') : null,
-          c.order.snackId ? img(itemIconUrl(c.order.snackId, 72), 'order-icon', ITEMS[c.order.snackId].name) : null,
-        );
-        const tiers = h(
-          'div',
-          { class: 'order-tiers' },
-          h('span', { style: `--c:${TIER_COLORS[c.hint.drinkTier]}` }, tierPips(c.hint.drinkTier)),
-          c.hint.snackTier ? h('span', { style: `--c:${TIER_COLORS[c.hint.snackTier]}` }, tierPips(c.hint.snackTier)) : null,
-        );
-        const el = h(
-          'button',
-          { class: 'bubble', type: 'button', title: ARCHETYPES[c.archetypeId].name, dataset: { customer: c.id, drink: c.order.drinkId, snack: c.order.snackId ?? '' }, onclick: () => this.selectCustomer(c.id) },
-          ring,
-          h('span', { class: 'cue' }, ARCHETYPES[c.archetypeId].moodCue),
-          icons,
-          tiers,
-        );
-        this.bubbleLayer.append(el);
-        b = { el, ring };
+        b = this.makeBubble(c, revealed);
+        this.bubbleLayer.append(b.el);
         this.bubbles.set(c.id, b);
       }
       const frac = Math.max(0, c.patience / c.maxPatience);
       b.ring.style.setProperty('--p', `${(frac * 100).toFixed(1)}%`);
-      b.el.classList.toggle('low', frac < 0.35);
+      // Only a late, subtle sweat cue: spotting the most impatient guest is the player's call.
+      b.el.classList.toggle('low', frac < 0.25);
       b.el.classList.toggle('sel', c.id === this.selectedCustomer);
       b.el.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px) translate(-50%, -100%) scale(${pos.scale < 1 ? 0.82 : 1})`;
       b.el.style.zIndex = pos.scale < 1 ? '1' : '2';
@@ -783,6 +1127,45 @@ export class Hud {
       }
     }
     this.stage.bar.selectedId = this.selectedCustomer;
+  }
+
+  private makeBubble(c: Customer, revealed: boolean): Bubble {
+    const a = ARCHETYPES[c.archetypeId];
+    const ring = h('div', { class: 'patience' });
+    const data = { customer: c.id, drink: c.order.drinkId, snack: c.order.snackId ?? '', karaoke: c.order.karaoke ? '1' : '' };
+    if (!revealed) {
+      const el = h(
+        'button',
+        { class: 'bubble hidden-order', type: 'button', title: `${a.name} — tap to take their order`, dataset: data, onclick: () => this.selectCustomer(c.id) },
+        h('span', { class: 'cue' }, a.moodCue),
+        h('span', { class: 'ask' }, '?'),
+      );
+      return { el, ring, revealed };
+    }
+    const icons = h(
+      'div',
+      { class: 'order' },
+      img(itemIconUrl(c.order.drinkId, 72), 'order-icon', ITEMS[c.order.drinkId].name),
+      c.order.snackId ? h('span', { class: 'plus' }, '+') : null,
+      c.order.snackId ? img(itemIconUrl(c.order.snackId, 72), 'order-icon', ITEMS[c.order.snackId].name) : null,
+      c.order.karaoke ? h('span', { class: 'plus' }, '+') : null,
+      c.order.karaoke ? img(karaokeIconUrl(72), 'order-icon', 'Karaoke') : null,
+    );
+    const tiers = h(
+      'div',
+      { class: 'order-tiers' },
+      h('span', { style: `--c:${TIER_COLORS[c.hint.drinkTier]}` }, tierPips(c.hint.drinkTier)),
+      c.hint.snackTier ? h('span', { style: `--c:${TIER_COLORS[c.hint.snackTier]}` }, tierPips(c.hint.snackTier)) : null,
+    );
+    const el = h(
+      'button',
+      { class: 'bubble', type: 'button', title: a.name, dataset: data, onclick: () => this.selectCustomer(c.id) },
+      ring,
+      h('span', { class: 'cue' }, a.moodCue),
+      icons,
+      tiers,
+    );
+    return { el, ring, revealed };
   }
 
   private renderNight(): void {
@@ -799,7 +1182,8 @@ export class Hud {
     this.feverMeter.dataset.label = st.fever.active ? `FEVER ${st.fever.remaining.toFixed(1)}s` : 'Fever';
     document.body.classList.toggle('fever', st.fever.active);
     this.audio.fever = st.fever.active;
-    this.renderTabs();
+    this.renderOtherBars();
+    this.renderStock();
     this.renderTray();
     this.renderBubbles();
   }
@@ -844,27 +1228,60 @@ export class Hud {
       this.sim.startGame(name.value || undefined);
     };
     name.addEventListener('keydown', (e) => e.key === 'Enter' && start());
-    return this.modal(
+    // Logo: re-measure once the bundled display font is ready so letter spacing is exact.
+    const logo = h('h1', { class: 'title-logo' }, buildLogo());
+    void document.fonts?.load(`400 118px ${LOGO_FONT}`).then(() => logo.replaceChildren(buildLogo()));
+    const card = this.modal(
       'title-modal',
       h('div', { class: 'title-faces' }, ...faces),
-      h('h1', { class: 'title-logo' }, h('span', null, 'Twink'), h('span', { class: 'logo-dom' }, 'dom')),
       h('p', { class: 'tagline' }, 'New in Tokyo with one tiny bar in Ni-chōme. Serve with heart, survive rent day, and make the whole gay town yours. 🏳️‍🌈'),
       h('label', { class: 'field' }, h('span', null, 'Name your first bar'), name),
       h('button', { class: 'cta', type: 'button', onclick: start }, '✨ Open the doors'),
       h(
         'ul',
         { class: 'how' },
-        h('li', null, '☀️ Morning: stock drinks & snacks, hire staff, buy new lots.'),
-        h('li', null, '🌙 Night: read each guest’s bubble, tap the drink + snack (keys 1–6, Q–T, Space).'),
+        h('li', null, '🌆 Before opening: stock drinks & snacks, hire staff, buy new lots and karaoke.'),
+        h('li', null, '🙋 You work one bar alone. Every other bar needs staff — their skill decides how it does.'),
+        h('li', null, '🌙 Night: tap a guest to see their order, then tap the drink + snack (keys 1–7, Q–T, Space, K).'),
         h('li', null, '🌈 5 perfect serves in a row = Rainbow Fever (double tips).'),
         h('li', null, `🏮 Rent is due every ${BALANCE.rentPeriodDays} days. Own all ${DISTRICT_SLOTS.length} lots for a full week to win.`),
       ),
+    );
+    return h('div', { class: 'title-screen' }, titleBackdrop(), h('div', { class: 'title-stack' }, logo, card));
+  }
+
+  /** Day 1: the starter bar opens with nothing on the shelves. Point the player at the Stock tab. */
+  private emptyShelvesModal(): HTMLElement {
+    const st = this.sim.state;
+    const barId = st.barOrder[0];
+    const bar = barId ? st.bars[barId] : null;
+    const buy = () => {
+      this.closeModal();
+      if (!barId) return;
+      this.setView('manage');
+      this.selectLot(barId);
+      this.openDrawer('stock');
+    };
+    return this.modal(
+      'shelves-modal',
+      h('div', { class: 'shelves-art', 'aria-hidden': 'true' }, '🍺', '📦', '🍡'),
+      h('h2', null, 'Your shelves are empty!'),
+      h(
+        'p',
+        null,
+        h('b', null, bar?.name ?? 'Your bar'),
+        ' has no drinks or snacks yet — every order would fail. Buy some stock before opening tonight.',
+      ),
+      h('p', { class: 'hint' }, '💡 Stock carries over, but it never refills by itself. Snacks spoil a little each night. Check your shelves every morning!'),
+      h('button', { class: 'cta', type: 'button', onclick: buy }, '📦 Buy stock now'),
     );
   }
 
   private nightReportModal(r: NightReport): HTMLElement {
     const rows = r.bars.map((b) =>
-      h(
+      b.closed
+        ? h('tr', { class: 'closed' }, h('td', null, b.name), h('td', { colspan: '5' }, '🌑 Closed — no staff'))
+        : h(
         'tr',
         null,
         h('td', null, b.name),
@@ -954,7 +1371,7 @@ export class Hud {
     if (st.phase === 'TITLE') return;
     // Top bar
     const isNight = st.phase === 'NIGHT';
-    this.dayEl.textContent = `Day ${st.day} · ${isNight ? 'Night 🌙' : 'Morning ☀️'}`;
+    this.dayEl.textContent = `Day ${st.day} · ${isNight ? 'Open 🌙' : 'Prep 🌆'}`;
     const cash = Math.round(st.cash);
     if (cash !== this.lastCash) {
       this.cashEl.textContent = yen(cash);
@@ -974,11 +1391,105 @@ export class Hud {
     this.wagesEl.textContent = !isNight && wages > 0 ? `Tonight’s wages ${yen(wages)}` : '';
 
     if (st.phase === 'MORNING') {
-      if (this.morningDirty) {
+      // Don't rebuild the manager while a bar name is being typed (it would steal focus).
+      const editing = document.activeElement instanceof HTMLInputElement && this.morning.contains(document.activeElement);
+      if (this.morningDirty && !editing) {
         this.morningDirty = false;
         this.renderMorning();
       }
       this.updateLotLabel();
     } else if (isNight) this.renderNight();
   }
+}
+
+/** Pink sky behind the title: big rainbow arc, soft clouds and twinkling stars (deterministic layout). */
+function titleBackdrop(): HTMLElement {
+  const stars: HTMLElement[] = [];
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 44; i++) {
+    const size = i % 3 === 0 ? 26 + rnd() * 30 : 14 + rnd() * 26;
+    const star = h('span', { class: `tb-star ${i % 3 === 0 ? 'gold' : i % 3 === 1 ? 'white' : 'pink'}` });
+    star.style.left = `${(rnd() * 100).toFixed(1)}%`;
+    star.style.top = `${(rnd() * 100).toFixed(1)}%`;
+    star.style.width = star.style.height = `${size.toFixed(0)}px`;
+    star.style.animationDelay = `${(-rnd() * 3).toFixed(2)}s`;
+    star.style.animationDuration = `${(1.6 + rnd() * 2.2).toFixed(2)}s`;
+    stars.push(star);
+  }
+  const backdrop = h(
+    'div',
+    { class: 'title-backdrop', 'aria-hidden': 'true' },
+    h('div', { class: 'tb-rainbow' }),
+    h('div', { class: 'tb-cloud c1' }),
+    h('div', { class: 'tb-cloud c2' }),
+    h('div', { class: 'tb-cloud c3' }),
+    ...stars,
+  );
+  bounceStars(backdrop, rnd);
+  return backdrop;
+}
+
+/** Big chunky stars that fall, bounce off the floor and walls, and spin — runs until the title closes. */
+function bounceStars(host: HTMLElement, rnd: () => number): void {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  const COLORS = ['#ffe23a', '#ff7ad0', '#7de8ff', '#b48cff', '#7dff9a', '#ffb04a'];
+  const GRAVITY = 1400; // px/s²
+  const balls = Array.from({ length: 9 }, (_, i) => {
+    const size = 34 + rnd() * 40;
+    const el = h('span', { class: 'tb-bouncer' });
+    el.style.width = el.style.height = `${size.toFixed(0)}px`;
+    el.style.background = COLORS[i % COLORS.length];
+    el.style.filter = `drop-shadow(0 0 8px ${COLORS[i % COLORS.length]})`;
+    host.append(el);
+    return {
+      el,
+      size,
+      x: rnd() * 0.9,
+      y: rnd() * 0.5,
+      vx: (rnd() < 0.5 ? -1 : 1) * (90 + rnd() * 160),
+      vy: -rnd() * 300,
+      // Every star bounces back up to its own height, so they never settle.
+      bounceV: 700 + rnd() * 450,
+      rot: rnd() * 360,
+      spin: (rnd() - 0.5) * 360,
+      init: false,
+    };
+  });
+  let last = performance.now();
+  const step = (now: number) => {
+    if (!host.isConnected) return; // title closed: stop animating
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    const W = host.clientWidth || window.innerWidth;
+    const H = host.clientHeight || window.innerHeight;
+    for (const b of balls) {
+      if (!b.init) {
+        b.x *= W;
+        b.y *= H;
+        b.init = true;
+      }
+      b.vy += GRAVITY * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.rot += b.spin * dt;
+      if (b.y + b.size > H) {
+        b.y = H - b.size;
+        b.vy = -b.bounceV;
+        b.spin = -b.spin * 0.8 + (b.vx > 0 ? 120 : -120);
+      }
+      if (b.x < 0) {
+        b.x = 0;
+        b.vx = Math.abs(b.vx);
+      } else if (b.x + b.size > W) {
+        b.x = W - b.size;
+        b.vx = -Math.abs(b.vx);
+      }
+      // Squash a little right at the floor.
+      const squash = b.y + b.size > H - 6 ? 0.8 : 1;
+      b.el.style.transform = `translate(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px) rotate(${b.rot.toFixed(1)}deg) scale(${(2 - squash).toFixed(2)}, ${squash})`;
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }

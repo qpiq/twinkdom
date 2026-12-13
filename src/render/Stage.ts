@@ -52,6 +52,7 @@ export class Stage {
     this.district.scene.add(this.vfx.root);
     this.bindInput();
     this.bindEvents();
+    this.applyMode('district');
   }
 
   // ------------------------------------------------------------------ mode
@@ -73,8 +74,8 @@ export class Stage {
     scene.add(this.vfx.root);
     this.renderPass.scene = scene;
     this.renderPass.camera = mode === 'district' ? this.district.camera : this.bar.camera;
-    this.bloom.strength = mode === 'district' ? 0.35 : 0.42;
-    this.renderer.toneMappingExposure = mode === 'district' ? 1.15 : 1.0;
+    this.bloom.strength = mode === 'district' ? 0.7 : 0.42;
+    this.renderer.toneMappingExposure = mode === 'district' ? 1.2 : 1.0;
     this.updatePixelScale();
   }
 
@@ -154,7 +155,7 @@ export class Stage {
       this.bar.leave(e.customerId, 'sad');
       if (!head) return;
       this.vfx.burst(head, 'gloom', 14, 1.4, 0.3);
-      const label = e.reason === 'out_of_stock' ? 'SOLD OUT' : e.reason === 'patience' ? 'BYE…' : 'WRONG!';
+      const label = e.reason === 'out_of_stock' ? 'SOLD OUT' : e.reason === 'patience' ? 'BYE…' : e.reason === 'no_karaoke' ? 'NO KARAOKE?!' : 'WRONG!';
       this.vfx.yen(head.setY(head.y + 0.3), label, '#a8c0ff', 0.8);
     });
     bus.on('feverStarted', () => {

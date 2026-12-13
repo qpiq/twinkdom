@@ -30,13 +30,21 @@ export function createGameApi(sim: GameSim, options: GameApiOptions) {
           return { ...bar, tierName: tier.name, seats: tier.seats, staffSlots: tier.staffSlots, weeklyRent: tier.weeklyRent };
         }),
         activeBarId: st.activeBarId,
+        playerBarId: st.playerBarId,
         score: sim.score(),
         combo: st.combo,
         bestCombo: st.bestCombo,
         fever: st.fever,
         projectedNightlyWages: sim.projectedNightlyWages(),
         night: st.night
-          ? { timeRemaining: st.night.timeRemaining, elapsed: st.night.elapsed, customerCount: st.night.customers.length, feverCount: st.night.feverCount }
+          ? {
+              timeRemaining: st.night.timeRemaining,
+              elapsed: st.night.elapsed,
+              customerCount: st.night.customers.length,
+              feverCount: st.night.feverCount,
+              karaokeBusy: st.night.karaokeBusy,
+              closedBars: Object.keys(st.night.stats).filter((id) => st.night?.stats[id].closed),
+            }
           : null,
         milestones: st.milestones,
         fullOwnershipDay: st.fullOwnershipDay,
@@ -67,6 +75,9 @@ export function createGameApi(sim: GameSim, options: GameApiOptions) {
     fireStaff: (staffId: string) => clone(sim.fireStaff(staffId)),
     assignStaff: (barId: string, staffId: string) => clone(sim.assignStaff(barId, staffId)),
     unassignStaff: (staffId: string) => clone(sim.unassignStaff(staffId)),
+    /** Pick the bar the player works alone tonight. */
+    setPlayerBar: (barId: string) => clone(sim.setPlayerBar(barId)),
+    buyKaraoke: (barId: string) => clone(sim.buyKaraoke(barId)),
     listSlots: () =>
       clone(
         DISTRICT_SLOTS.map((slot) => ({
@@ -86,8 +97,8 @@ export function createGameApi(sim: GameSim, options: GameApiOptions) {
     continueAfterRent: () => clone(sim.continueAfterRent()),
     setActiveBar: (barId: string) => clone(sim.setActiveBar(barId)),
     getCustomers: (barId?: string) => clone((s().night?.customers ?? []).filter((c) => !barId || c.barId === barId)),
-    serveCustomer: (barId: string, customerId: string, drinkId: string, snackId?: string | null) =>
-      clone(sim.serveCustomer(barId, customerId, drinkId, snackId ?? null)),
+    serveCustomer: (barId: string, customerId: string, drinkId: string, snackId?: string | null, karaoke?: boolean) =>
+      clone(sim.serveCustomer(barId, customerId, drinkId, snackId ?? null, karaoke ?? false)),
     /** Advance simulated night time by fixed steps (deterministic). */
     tick: (seconds: number) => sim.tick(seconds),
     setRealtime: (enabled: boolean) => {

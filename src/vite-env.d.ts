@@ -8,6 +8,8 @@ interface ThreeGameDiagnostics {
   day: number;
   renderer: { calls: number; triangles: number; geometries: number; textures: number };
   canvas: { clientWidth: number; clientHeight: number; width: number; height: number; dpr: number };
+  /** District street life (pedestrians walking, crowds outside owned bars, cars on the avenue). */
+  street?: { walkers: number; idlers: number; cars: number };
 }
 
 interface ThreeGameTestHooks {

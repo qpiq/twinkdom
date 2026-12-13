@@ -20,11 +20,15 @@ export interface BarState {
   /** 0..1 popularity; boosts walk-ins. */
   hype: number;
   openedDay: number;
+  /** One karaoke machine, bought once in the Morning. */
+  hasKaraoke: boolean;
 }
 
 export interface CustomerOrder {
   drinkId: ItemId;
   snackId: ItemId | null;
+  /** Wants a karaoke session (needs the bar's machine to be free). */
+  karaoke: boolean;
 }
 
 /** What the speech bubble may reveal: tier + family of each wanted item. */
@@ -33,6 +37,7 @@ export interface OrderHint {
   drinkFamily: ItemFamily;
   snackTier: Tier | null;
   snackFamily: ItemFamily | null;
+  karaoke: boolean;
 }
 
 export interface Customer {
@@ -59,6 +64,9 @@ export interface BarNightStats {
   tips: number;
   wages: number;
   spoiled: Inventory;
+  /** No player and no staff: the bar stayed dark tonight. */
+  closed: boolean;
+  karaokeSessions: number;
 }
 
 export interface NightState {
@@ -70,6 +78,10 @@ export interface NightState {
   staffTimers: Record<string, number>;
   stats: Record<string, BarNightStats>;
   feverCount: number;
+  /** Stock at opening, per bar (drives the depleting stock bars in the HUD). */
+  startStock: Record<string, Inventory>;
+  /** Seconds left on the current karaoke session, per bar (0 = machine free). */
+  karaokeBusy: Record<string, number>;
 }
 
 export interface FeverState {
@@ -111,6 +123,8 @@ export interface GameState {
   candidates: StaffMember[];
   night: NightState | null;
   activeBarId: string | null;
+  /** The one bar the player works at (alone) tonight; every other bar needs staff to open. */
+  playerBarId: string | null;
   combo: number;
   bestCombo: number;
   fever: FeverState;
@@ -145,7 +159,7 @@ export function fail<T = undefined>(error: string): ActionResult<T> {
 }
 
 export function emptyBarStats(): BarNightStats {
-  return { served: 0, servedByStaff: 0, failed: 0, walkouts: 0, turnedAway: 0, leftAtClose: 0, revenue: 0, tips: 0, wages: 0, spoiled: {} };
+  return { served: 0, servedByStaff: 0, failed: 0, walkouts: 0, turnedAway: 0, leftAtClose: 0, revenue: 0, tips: 0, wages: 0, spoiled: {}, closed: false, karaokeSessions: 0 };
 }
 
 export function createInitialState(seed: number): GameState {
@@ -160,6 +174,7 @@ export function createInitialState(seed: number): GameState {
     candidates: [],
     night: null,
     activeBarId: null,
+    playerBarId: null,
     combo: 0,
     bestCombo: 0,
     fever: { active: false, remaining: 0, streak: 0 },

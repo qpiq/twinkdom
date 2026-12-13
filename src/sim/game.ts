@@ -31,12 +31,11 @@ export class GameSim implements SimContext {
     if (from !== 'TITLE') this.bus.emit('phaseChanged', { from, to: 'TITLE', day: 0 });
   }
 
-  /** TITLE -> MORNING of Day 1 with the starter tiny bar and a little opening stock. */
+  /** TITLE -> MORNING of Day 1 with the starter tiny bar. Shelves start empty: the player buys the first stock. */
   startGame(barName?: string): ActionResult {
     if (this.state.phase !== 'TITLE') return fail(`startGame only from TITLE (phase is ${this.state.phase})`);
     this.state.day = 1;
-    const bar = morning.openBar(this, STARTER_SLOT_ID, barName);
-    bar.inventory = { chuhi: 12, beer: 12, edamame: 6, karaage: 6 };
+    morning.openBar(this, STARTER_SLOT_ID, barName);
     this.refreshCandidates();
     this.setPhase('MORNING');
     awardMilestone(this, 'opening');
@@ -52,7 +51,8 @@ export class GameSim implements SimContext {
   }
 
   private refreshCandidates(): void {
-    this.state.candidates = generateCandidatePool(this.rng, () => `staff-${this.state.nextStaffId++}`);
+    // Hired staff keep their faces; new candidates never duplicate one already on the roster.
+    this.state.candidates = generateCandidatePool(this.rng, () => `staff-${this.state.nextStaffId++}`, undefined, Object.values(this.state.roster));
   }
 
   private beginMorning(): void {
@@ -85,6 +85,12 @@ export class GameSim implements SimContext {
   unassignStaff(staffId: string) {
     return morning.unassignStaff(this, staffId);
   }
+  setPlayerBar(barId: string) {
+    return morning.setPlayerBar(this, barId);
+  }
+  buyKaraoke(barId: string) {
+    return morning.buyKaraoke(this, barId);
+  }
 
   // ------------------------------------------------------------ night
 
@@ -98,12 +104,13 @@ export class GameSim implements SimContext {
 
   setActiveBar(barId: string): ActionResult {
     if (!this.state.bars[barId]) return fail(`You don't own bar "${barId}"`);
+    if (this.state.phase === 'NIGHT' && barId !== this.state.playerBarId) return fail('You can only work your own bar during the night');
     this.state.activeBarId = barId;
     return ok();
   }
 
-  serveCustomer(barId: string, customerId: string, drinkId: string, snackId?: string | null): ActionResult<ServeOutcome> {
-    return serveCustomer(this, barId, customerId, drinkId, snackId ?? null, 'player');
+  serveCustomer(barId: string, customerId: string, drinkId: string, snackId?: string | null, karaoke = false): ActionResult<ServeOutcome> {
+    return serveCustomer(this, barId, customerId, drinkId, snackId ?? null, karaoke, 'player');
   }
 
   /** Real-time update from the render loop. Ends the night automatically when the clock runs out. */
@@ -187,7 +194,7 @@ export class GameSim implements SimContext {
   /** Projected wages for tonight given current assignments. */
   projectedNightlyWages(): number {
     let total = 0;
-    for (const staff of Object.values(this.state.roster)) if (staff.assignedBarId) total += staff.nightlyWage;
+    for (const staff of Object.values(this.state.roster)) if (staff.assignedBarId && staff.assignedBarId !== this.state.playerBarId) total += staff.nightlyWage;
     return total;
   }
 

@@ -1,4 +1,7 @@
-/** Night shift: walk-ins, patience, click-serving, staff auto-serve, Rainbow Fever. Pure logic. */
+/**
+ * Night shift: walk-ins, patience, click-serving, staff auto-serve, karaoke, Rainbow Fever. Pure logic.
+ * The player works one bar alone (state.playerBarId); every other bar runs on its staff, or stays closed.
+ */
 import { BALANCE } from './balance';
 import { ARCHETYPES, ARCHETYPE_IDS, ITEMS, isItemId, type Archetype, type ArchetypeId, type ItemId } from './catalog';
 import { BAR_TIERS, canStock } from './district';
@@ -18,7 +21,8 @@ import {
 import type { StaffMember } from './staff';
 
 export interface ServeOutcome {
-  outcome: 'served' | 'wrong_order' | 'out_of_stock';
+  /** karaoke_busy: someone is already singing; nothing happens and the guest keeps waiting. */
+  outcome: 'served' | 'wrong_order' | 'out_of_stock' | 'no_karaoke' | 'karaoke_busy';
   revenue: number;
   tip: number;
   combo: number;
@@ -38,11 +42,19 @@ export function beginNight(ctx: SimContext): void {
     staffTimers: {},
     stats: {},
     feverCount: 0,
+    startStock: {},
+    karaokeBusy: {},
   };
+  if (!state.playerBarId || !state.bars[state.playerBarId]) state.playerBarId = state.barOrder[0] ?? null;
   for (const barId of state.barOrder) {
+    const bar = state.bars[barId];
     night.spawnTimers[barId] = rng.range(0.6, 1.6);
     night.stats[barId] = emptyBarStats();
-    for (const staffId of state.bars[barId].staffIds) {
+    night.stats[barId].closed = !isBarOpen(state.playerBarId, bar);
+    night.startStock[barId] = { ...bar.inventory };
+    night.karaokeBusy[barId] = 0;
+    if (barId === state.playerBarId) continue;
+    for (const staffId of bar.staffIds) {
       const staff = state.roster[staffId];
       if (staff) night.staffTimers[staffId] = staff.serveIntervalSec * rng.range(0.5, 1);
     }
@@ -51,7 +63,12 @@ export function beginNight(ctx: SimContext): void {
   state.combo = 0;
   state.bestCombo = 0;
   state.fever = { active: false, remaining: 0, streak: 0 };
-  if (!state.activeBarId || !state.bars[state.activeBarId]) state.activeBarId = state.barOrder[0] ?? null;
+  state.activeBarId = state.playerBarId;
+}
+
+/** A bar opens tonight if the player works it, or at least one staff member does. */
+export function isBarOpen(playerBarId: string | null, bar: BarState): boolean {
+  return bar.id === playerBarId || bar.staffIds.length > 0;
 }
 
 // ---------------------------------------------------------------- helpers
@@ -103,7 +120,8 @@ function buildOrder(ctx: SimContext, bar: BarState, archetype: Archetype): Custo
   if (!drinkId) return null;
   let snackId: ItemId | null = null;
   if (ctx.rng.chance(archetype.snackChance)) snackId = ctx.rng.weighted(sellableEntries(bar, archetype.snacks));
-  return { drinkId, snackId };
+  const karaoke = ctx.rng.chance(archetype.karaokeChance);
+  return { drinkId, snackId, karaoke };
 }
 
 function spawnCustomer(ctx: SimContext, bar: BarState): void {
@@ -134,7 +152,8 @@ function spawnCustomer(ctx: SimContext, bar: BarState): void {
   if (!order) return;
   const drink = ITEMS[order.drinkId];
   const snack = order.snackId ? ITEMS[order.snackId] : null;
-  const patience = archetype.patienceSec * rng.range(0.9, 1.1);
+  // Karaoke-seekers at a bar with no machine take a quick look around and walk out.
+  const patience = order.karaoke && !bar.hasKaraoke ? BALANCE.noKaraokeLeaveSec : archetype.patienceSec * rng.range(0.9, 1.1);
   const customer: Customer = {
     id: `c-${state.nextCustomerId++}`,
     barId: bar.id,
@@ -145,6 +164,7 @@ function spawnCustomer(ctx: SimContext, bar: BarState): void {
       drinkFamily: drink.family,
       snackTier: snack?.tier ?? null,
       snackFamily: snack?.family ?? null,
+      karaoke: order.karaoke,
     },
     patience,
     maxPatience: patience,
@@ -174,7 +194,7 @@ function failCustomer(
   const bar = ctx.state.bars[customer.barId];
   removeCustomer(night, customer.id);
   const stats = night.stats[customer.barId];
-  if (reason === 'patience') stats.walkouts += 1;
+  if (reason === 'patience' || reason === 'no_karaoke') stats.walkouts += 1;
   else stats.failed += 1;
   if (bar) bar.hype = Math.max(0, bar.hype - BALANCE.hypeLossOnFail);
   // Player mistakes and walkouts at the bar you're watching break the streak;
@@ -205,6 +225,7 @@ export function serveCustomer(
   customerId: string,
   drinkId: string,
   snackId: string | null | undefined,
+  karaoke = false,
   by: ServeActor = 'player',
   staffId: string | null = null,
 ): ActionResult<ServeOutcome> {
@@ -213,13 +234,16 @@ export function serveCustomer(
   if (state.phase !== 'NIGHT' || !night) return fail(`Only allowed in NIGHT (phase is ${state.phase})`);
   const bar = state.bars[barId];
   if (!bar) return fail(`You don't own bar "${barId}"`);
+  if (by === 'player' && barId !== state.playerBarId) {
+    return fail(`You're working at ${state.playerBarId ? state.bars[state.playerBarId]?.name : 'another bar'} tonight — staff run ${bar.name}`);
+  }
   const customer = night.customers.find((c) => c.id === customerId);
   if (!customer || customer.barId !== barId) return fail(`No customer "${customerId}" waiting at ${barId}`);
   if (!isItemId(drinkId)) return fail(`Unknown drink "${drinkId}"`);
   const snack = snackId ?? null;
   if (snack !== null && !isItemId(snack)) return fail(`Unknown snack "${snack}"`);
 
-  const matches = drinkId === customer.order.drinkId && snack === customer.order.snackId;
+  const matches = drinkId === customer.order.drinkId && snack === customer.order.snackId && karaoke === customer.order.karaoke;
   if (!matches) {
     failCustomer(ctx, customer, by === 'staff' ? 'staff_mistake' : 'wrong_order', by, staffId);
     return ok({ outcome: 'wrong_order', revenue: 0, tip: 0, combo: state.combo, fever: state.fever.active });
@@ -233,6 +257,17 @@ export function serveCustomer(
     return ok({ outcome: 'out_of_stock', revenue: 0, tip: 0, combo: state.combo, fever: state.fever.active });
   }
 
+  if (karaoke) {
+    if (!bar.hasKaraoke) {
+      failCustomer(ctx, customer, 'no_karaoke', by, staffId);
+      return ok({ outcome: 'no_karaoke', revenue: 0, tip: 0, combo: state.combo, fever: state.fever.active });
+    }
+    // One singer at a time: the guest keeps waiting (and losing patience) until the mic is free.
+    if ((night.karaokeBusy[barId] ?? 0) > 0) return ok({ outcome: 'karaoke_busy', revenue: 0, tip: 0, combo: state.combo, fever: state.fever.active });
+    night.karaokeBusy[barId] = BALANCE.karaokeSessionSec;
+    night.stats[barId].karaokeSessions += 1;
+  }
+
   inv[drinkId] = (inv[drinkId] ?? 0) - 1;
   if (snack !== null) inv[snack] = (inv[snack] ?? 0) - 1;
 
@@ -242,7 +277,7 @@ export function serveCustomer(
     state.fever.streak += 1;
   }
 
-  const revenue = ITEMS[drinkId].price + (snack !== null ? ITEMS[snack].price : 0);
+  const revenue = ITEMS[drinkId].price + (snack !== null ? ITEMS[snack].price : 0) + (karaoke ? BALANCE.karaokeFee : 0);
   const comboMult = 1 + Math.min(state.combo, BALANCE.comboTipCap) * BALANCE.comboTipPerStep;
   const feverMult = state.fever.active ? BALANCE.feverTipMultiplier : 1;
   const tip = Math.round(revenue * ARCHETYPES[customer.archetypeId].tipRate * comboMult * feverMult);
@@ -271,11 +306,12 @@ function staffAttempt(ctx: SimContext, staff: StaffMember, bar: BarState): boole
   let target: Customer | null = null;
   for (const c of night.customers) {
     if (c.barId !== bar.id || night.elapsed - c.arrivedAt < BALANCE.staffReactionSec) continue;
+    if (c.order.karaoke && bar.hasKaraoke && (night.karaokeBusy[bar.id] ?? 0) > 0) continue; // wait for the mic
     if (!target || c.patience < target.patience) target = c;
   }
   if (!target) return false;
   if (ctx.rng.chance(staff.accuracy)) {
-    serveCustomer(ctx, bar.id, target.id, target.order.drinkId, target.order.snackId, 'staff', staff.id);
+    serveCustomer(ctx, bar.id, target.id, target.order.drinkId, target.order.snackId, target.order.karaoke, 'staff', staff.id);
   } else {
     failCustomer(ctx, target, 'staff_mistake', 'staff', staff.id);
   }
@@ -304,6 +340,8 @@ export function stepNight(ctx: SimContext, dt: number): boolean {
 
   for (const barId of state.barOrder) {
     const bar = state.bars[barId];
+    if (night.stats[barId]?.closed) continue;
+    if ((night.karaokeBusy[barId] ?? 0) > 0) night.karaokeBusy[barId] = Math.max(0, night.karaokeBusy[barId] - dt);
     night.spawnTimers[barId] = (night.spawnTimers[barId] ?? 0) - dt;
     if (night.spawnTimers[barId] <= 0) {
       if (night.timeRemaining > BALANCE.lastCallSec) spawnCustomer(ctx, bar);
@@ -314,10 +352,14 @@ export function stepNight(ctx: SimContext, dt: number): boolean {
   // Iterate over a snapshot: failCustomer mutates the list.
   for (const customer of [...night.customers]) {
     customer.patience -= dt;
-    if (customer.patience <= 0) failCustomer(ctx, customer, 'patience', 'none', null);
+    if (customer.patience <= 0) {
+      const noMachine = customer.order.karaoke && !state.bars[customer.barId]?.hasKaraoke;
+      failCustomer(ctx, customer, noMachine ? 'no_karaoke' : 'patience', 'none', null);
+    }
   }
 
   for (const barId of state.barOrder) {
+    if (barId === state.playerBarId) continue; // the player's bar is a solo shift
     const bar = state.bars[barId];
     for (const staff of barStaff(ctx, bar)) {
       const t = (night.staffTimers[staff.id] ?? staff.serveIntervalSec) - dt;

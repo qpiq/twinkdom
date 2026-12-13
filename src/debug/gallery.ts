@@ -1,6 +1,7 @@
 /** `?gallery` dev page: every archetype/staff portrait variant + item icons, for art review. */
 import { ARCHETYPE_IDS, ITEM_IDS } from '../sim/catalog';
 import { Rng } from '../core/rng';
+import { CUSTOMER_PORTRAITS, STAFF_PORTRAITS } from '../sim/portraitManifest';
 import { generateStaff, type StaffLevel } from '../sim/staff';
 import { itemIconCanvas } from '../render/icons';
 import { portraitCanvas } from '../render/portraits';
@@ -21,13 +22,16 @@ export function showGallery(root: HTMLElement): void {
     fig.append(clone, Object.assign(document.createElement('figcaption'), { textContent: label }));
     root.append(fig);
   };
-  for (const a of ARCHETYPE_IDS) for (let s = 1; s <= 3; s++) add(portraitCanvas({ kind: 'customer', archetype: a, seed: s * 1013 }), `${a} ${s}`);
+  // Every hand-drawn face, labelled with the archetype / level it is mapped to.
+  for (const a of ARCHETYPE_IDS) {
+    CUSTOMER_PORTRAITS[a].forEach((file, i) => add(portraitCanvas({ kind: 'customer', archetype: a, seed: i }), `${a} · ${file}`, 112));
+  }
   const rng = new Rng(5);
   for (const level of ['rookie', 'balanced', 'veteran'] as StaffLevel[]) {
-    for (let i = 0; i < 2; i++) {
+    STAFF_PORTRAITS[level].forEach((file, i) => {
       const st = generateStaff(rng, `g${level}${i}`, level);
-      add(portraitCanvas({ kind: 'staff', level, look: st.look, seed: i * 77 + level.length }), `${level} ${st.name}`);
-    }
+      add(portraitCanvas({ kind: 'staff', level, look: st.look, seed: i, face: i }), `${level} · ${file}`, 112);
+    });
   }
   for (const id of ITEM_IDS) add(itemIconCanvas(id, 96), id, 72);
 }
