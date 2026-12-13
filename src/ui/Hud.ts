@@ -14,6 +14,7 @@ import type { Stage } from '../render/Stage';
 import { BALANCE } from '../sim/balance';
 import { ARCHETYPES, DRINK_IDS, ITEMS, SNACK_IDS, type ItemId } from '../sim/catalog';
 import { BAR_TIERS, DISTRICT_SLOTS, canStock, getSlot } from '../sim/district';
+import { tipChance } from '../sim/night';
 import type { GameSim } from '../sim/game';
 import { STAFF_LEVELS, hireFee, type StaffMember } from '../sim/staff';
 import type { ActionResult, BarState, Customer, NightReport, RentReport } from '../sim/state';
@@ -70,6 +71,7 @@ export class Hud {
   private readonly timerFill: HTMLElement;
   private readonly timerText: HTMLElement;
   private readonly comboEl: HTMLElement;
+  private readonly tipEl: HTMLElement;
   private readonly feverMeter: HTMLElement;
   private readonly otherBars: HTMLElement;
   private readonly stockPanel: HTMLElement;
@@ -163,6 +165,7 @@ export class Hud {
     this.timerFill = h('div', { class: 'timer-fill' });
     this.timerText = h('span', { class: 'timer-text' });
     this.comboEl = h('div', { class: 'combo' });
+    this.tipEl = h('div', { class: 'tip-chance', title: 'Chance the next guest you serve leaves a tip — grows with your combo' });
     this.feverMeter = h('div', { class: 'fever-meter' });
     for (let i = 0; i < BALANCE.feverStreakThreshold; i++) this.feverMeter.append(h('i'));
     this.otherBars = h('aside', { class: 'other-bars' });
@@ -173,7 +176,7 @@ export class Hud {
     this.night = h(
       'div',
       { class: 'layer night' },
-      h('div', { class: 'night-top' }, h('div', { class: 'timer' }, this.timerFill, this.timerText), h('div', { class: 'combo-wrap' }, this.comboEl, this.feverMeter)),
+      h('div', { class: 'night-top' }, h('div', { class: 'timer' }, this.timerFill, this.timerText), h('div', { class: 'combo-wrap' }, this.comboEl, this.tipEl, this.feverMeter)),
       this.otherBars,
       this.stockPanel,
       this.bubbleLayer,
@@ -222,7 +225,7 @@ export class Hud {
       if (e.by === 'player') this.flashCombo();
     });
     bus.on('comboBroken', () => this.comboEl.classList.add('broken'));
-    bus.on('feverStarted', () => this.toast('🌈 RAINBOW FEVER!', 'Double tips for 10 seconds — keep serving!', 'fever'));
+    bus.on('feverStarted', () => this.toast('🌈 RAINBOW FEVER!', 'Every guest tips double for 10 seconds — keep serving!', 'fever'));
   }
 
   private bindKeys(): void {
@@ -413,7 +416,8 @@ export class Hud {
     const empty = shelves.filter((x) => x.s.level === 'empty');
     const low = shelves.filter((x) => x.s.level === 'low' && x.s.low.length);
     const nm = (xs: typeof shelves) => xs.map((x) => st.bars[x.id].name).join(', ');
-    this.stockAlert.hidden = !empty.length && !low.length;
+    const lastAsked = st.lastNightReport && st.lastNightReport.day === st.day - 1 ? askedLine(st.lastNightReport.bars.map((b) => b.asked)) : null;
+    this.stockAlert.hidden = !empty.length && !low.length && !lastAsked;
     this.stockAlert.className = `stock-alert ${empty.length ? 'bad' : 'warn'}`;
     this.stockAlert.replaceChildren(
       h('span', { class: 'sa-icon' }, empty.length ? '📦' : '⚠️'),
@@ -425,6 +429,7 @@ export class Hud {
         'Stock doesn’t refill overnight — tap ',
         h('b', null, '📦 Stock'),
         ' to buy drinks & snacks before opening.',
+        lastAsked,
       ),
     );
     this.barGrid.dataset.count = String(Math.min(st.barOrder.length, 4));
@@ -1075,7 +1080,14 @@ export class Hud {
       h('div', { class: 'tray-row' }, h('span', { class: 'tray-label' }, 'Drinks'), ...drinks.map((id, i) => btn(id, DRINK_KEYS[i], 'drink'))),
       h('div', { class: 'tray-row' }, h('span', { class: 'tray-label' }, 'Snacks'), ...snacks.map((id, i) => btn(id, SNACK_KEYS[i], 'snack')), ...extras),
     );
-    if (c) {
+    const missing = c?.order.unstockedItem ?? null;
+    if (c && missing && (this.activeBar()?.inventory[missing] ?? 0) === 0) {
+      const a = ARCHETYPES[c.archetypeId];
+      this.trayStatus.replaceChildren(
+        h('b', { class: 'unstocked-msg' }, `🛒 ${a.name} wants ${ITEMS[missing].name}`),
+        h('i', null, ' — you have none! Stock it tomorrow so they stay.'),
+      );
+    } else if (c) {
       const a = ARCHETYPES[c.archetypeId];
       const parts: (Node | string)[] = [
         h('b', null, `${a.moodCue} ${a.name}`),
@@ -1157,13 +1169,14 @@ export class Hud {
       h('span', { style: `--c:${TIER_COLORS[c.hint.drinkTier]}` }, tierPips(c.hint.drinkTier)),
       c.hint.snackTier ? h('span', { style: `--c:${TIER_COLORS[c.hint.snackTier]}` }, tierPips(c.hint.snackTier)) : null,
     );
+    const missing = c.order.unstockedItem;
     const el = h(
       'button',
-      { class: 'bubble', type: 'button', title: a.name, dataset: data, onclick: () => this.selectCustomer(c.id) },
+      { class: `bubble ${missing ? 'unstocked' : ''}`, type: 'button', title: a.name, dataset: data, onclick: () => this.selectCustomer(c.id) },
       ring,
       h('span', { class: 'cue' }, a.moodCue),
       icons,
-      tiers,
+      missing ? h('span', { class: 'unstocked-tag' }, '🛒 Out of stock') : tiers,
     );
     return { el, ring, revealed };
   }
@@ -1176,6 +1189,12 @@ export class Hud {
     this.timerFill.style.transform = `scaleX(${frac})`;
     this.timerText.textContent = night.timeRemaining <= BALANCE.lastCallSec ? `Last call! ${night.timeRemaining.toFixed(0)}s` : `🌙 ${Math.ceil(night.timeRemaining)}s`;
     this.comboEl.textContent = st.combo > 0 ? `Combo ×${st.combo}` : 'Combo';
+    const tipPct = Math.round(tipChance(st) * 100);
+    const tipText = st.fever.active ? '💰 Tips guaranteed!' : `💰 Tip chance ${tipPct}%`;
+    if (this.tipEl.textContent !== tipText) {
+      this.tipEl.textContent = tipText;
+      this.tipEl.classList.toggle('hot', st.fever.active || tipPct >= 60);
+    }
     const segs = this.feverMeter.children;
     for (let i = 0; i < segs.length; i++) segs[i].classList.toggle('on', st.fever.active || i < st.fever.streak);
     this.feverMeter.classList.toggle('active', st.fever.active);
@@ -1243,13 +1262,14 @@ export class Hud {
         h('li', null, '🌆 Before opening: stock drinks & snacks, hire staff, buy new lots and karaoke.'),
         h('li', null, '🙋 You work one bar alone. Every other bar needs staff — their skill decides how it does.'),
         h('li', null, '🌙 Night: tap a guest to see their order, then tap the drink + snack (keys 1–7, Q–T, Space, K).'),
-        h('li', null, '🌈 5 perfect serves in a row = Rainbow Fever (double tips).'),
+        h('li', null, '💰 Keep a combo going: every perfect serve in a row makes tips more likely.'),
+        h('li', null, '🌈 5 perfect serves in a row = Rainbow Fever (every guest tips, double size).'),
         h('li', null, `🏮 Rent is due every ${BALANCE.rentPeriodDays} days. Own all ${DISTRICT_SLOTS.length} lots for a full week to win.`),
       ),
     );
     // Browsers only allow sound after a click/tap/key, so the title opens on an arcade-style
     // "TAP TO START" gate: that first gesture starts the disco theme, then the menu card appears.
-    const gated = !this.audio.started || this.audio.status().state !== 'running';
+    const gated = this.audio.status().state !== 'running';
     const screen = h('div', { class: `title-screen ${gated ? 'gated' : ''}` });
     const pressStart = h('button', { class: 'press-start', type: 'button' }, h('span', null, '▶ TAP TO START'), h('small', null, '🎵 sound on · click, tap or press any key'));
     const openGate = (e?: Event) => {
@@ -1268,6 +1288,12 @@ export class Hud {
     if (gated) {
       window.addEventListener('keydown', onKey);
       screen.addEventListener('pointerdown', (e) => openGate(e));
+      // If the browser lets this site autoplay, the music is already playing: skip the gate.
+      this.audio.onRunning(() => {
+        if (!screen.classList.contains('gated')) return;
+        screen.classList.remove('gated');
+        window.removeEventListener('keydown', onKey);
+      });
     }
     screen.append(titleBackdrop(), h('div', { class: 'title-stack' }, logo, pressStart, card));
     return screen;
@@ -1325,6 +1351,7 @@ export class Hud {
         h('thead', null, h('tr', null, h('th', null, 'Bar'), h('th', null, 'Served'), h('th', null, 'Missed'), h('th', null, 'Turned away'), h('th', null, 'Takings'), h('th', null, 'Wages'))),
         h('tbody', null, ...rows),
       ),
+      askedLine(r.bars.map((b) => b.asked)),
       h(
         'div',
         { class: 'report-totals' },
@@ -1515,4 +1542,19 @@ function bounceStars(host: HTMLElement, rnd: () => number): void {
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
+}
+
+/** "🛒 Guests asked for: Sake ×2 · Sushi" — items you didn't carry, summed across bars; null if none. */
+function askedLine(asks: readonly Partial<Record<ItemId, number>>[]): HTMLElement | null {
+  const total: Partial<Record<ItemId, number>> = {};
+  for (const a of asks) for (const [id, n] of Object.entries(a) as [ItemId, number][]) total[id] = (total[id] ?? 0) + n;
+  const entries = (Object.entries(total) as [ItemId, number][]).sort((x, y) => y[1] - x[1]);
+  if (!entries.length) return null;
+  return h(
+    'p',
+    { class: 'asked-line' },
+    h('b', null, '🛒 Guests asked for: '),
+    entries.map(([id, n]) => `${ITEMS[id].name}${n > 1 ? ` ×${n}` : ''}`).join(' · '),
+    ' — you had none. Stock them and they’ll stay!',
+  );
 }

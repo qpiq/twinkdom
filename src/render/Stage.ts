@@ -147,7 +147,9 @@ export class Stage {
       if (!head) return;
       const palette = e.fever ? 'rainbow' : e.by === 'staff' ? 'pink' : 'gold';
       this.vfx.burst(head, palette, e.fever ? 70 : e.by === 'staff' ? 22 : 42, e.fever ? 4 : 3);
-      this.vfx.yen(head.setY(head.y + 0.4), `+¥${(e.revenue + e.tip).toLocaleString()}`, e.fever ? '#ffffff' : '#ffd84a', e.fever ? 1.2 : 1);
+      this.vfx.yen(head.setY(head.y + 0.4), `+¥${e.revenue.toLocaleString()}`, e.fever ? '#ffffff' : '#ffd84a', e.fever ? 1.2 : 1);
+      // Tips pop separately, a little higher, so a lucky tip feels like a bonus.
+      if (e.tip > 0) this.vfx.yen(head.clone().setY(head.y + 0.55), `💰 TIP +¥${e.tip.toLocaleString()}`, '#7dffb0', e.fever ? 1.15 : 0.95);
     });
     bus.on('customerFailed', (e) => {
       if (this.mode !== 'bar' || e.barId !== this.sim.state.activeBarId) return;
@@ -155,7 +157,7 @@ export class Stage {
       this.bar.leave(e.customerId, 'sad');
       if (!head) return;
       this.vfx.burst(head, 'gloom', 14, 1.4, 0.3);
-      const label = e.reason === 'out_of_stock' ? 'SOLD OUT' : e.reason === 'patience' ? 'BYE…' : e.reason === 'no_karaoke' ? 'NO KARAOKE?!' : 'WRONG!';
+      const label = e.reason === 'out_of_stock' ? 'SOLD OUT' : e.reason === 'patience' ? 'BYE…' : e.reason === 'no_karaoke' ? 'NO KARAOKE?!' : e.reason === 'not_stocked' ? 'NOT IN STOCK…' : 'WRONG!';
       this.vfx.yen(head.setY(head.y + 0.3), label, '#a8c0ff', 0.8);
     });
     bus.on('feverStarted', () => {

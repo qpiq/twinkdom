@@ -3,7 +3,7 @@
  * The player works one bar alone (state.playerBarId); every other bar runs on its staff, or stays closed.
  */
 import { BALANCE } from './balance';
-import { ARCHETYPES, ARCHETYPE_IDS, ITEMS, isItemId, type Archetype, type ArchetypeId, type ItemId } from './catalog';
+import { ARCHETYPES, ARCHETYPE_IDS, DRINK_IDS, ITEMS, SNACK_IDS, isItemId, type Archetype, type ArchetypeId, type ItemId } from './catalog';
 import { BAR_TIERS, canStock } from './district';
 import type { FailReason, ServeActor } from './events';
 import {
@@ -115,13 +115,46 @@ export function nextSpawnInterval(ctx: SimContext, bar: BarState): number {
   return interval * ctx.rng.range(0.7, 1.3);
 }
 
+const inStock = (bar: BarState, id: ItemId) => (bar.inventory[id] ?? 0) > 0;
+
+/**
+ * Pick one item of a kind. Guests order from what's on the shelves: their favourites first, then
+ * anything else in stock. Only when nothing of that kind is stocked do they fall back to their wish list.
+ */
+function pickStocked(ctx: SimContext, bar: BarState, prefs: Partial<Record<ItemId, number>>, kind: 'drink' | 'snack'): ItemId | null {
+  const wanted = sellableEntries(bar, prefs);
+  const fav = wanted.filter(([id]) => inStock(bar, id));
+  if (fav.length) return ctx.rng.weighted(fav);
+  const ids = kind === 'drink' ? DRINK_IDS : SNACK_IDS;
+  const any = ids.filter((id) => canStock(bar.tier, id) && inStock(bar, id)).map((id): [ItemId, number] => [id, 1]);
+  if (any.length) return ctx.rng.weighted(any);
+  return kind === 'drink' ? ctx.rng.weighted(wanted) : null;
+}
+
+/** Something the bar could sell but has none of, favouring what this guest likes. */
+function pickUnstocked(ctx: SimContext, bar: BarState, archetype: Archetype): ItemId | null {
+  for (const [ids, prefs] of [
+    [DRINK_IDS, archetype.drinks],
+    [SNACK_IDS, archetype.snacks],
+  ] as const) {
+    const empty = ids.filter((id) => canStock(bar.tier, id) && !inStock(bar, id));
+    if (!empty.length) continue;
+    return ctx.rng.weighted(empty.map((id): [ItemId, number] => [id, 0.3 + (prefs[id] ?? 0)]));
+  }
+  return null;
+}
+
 function buildOrder(ctx: SimContext, bar: BarState, archetype: Archetype): CustomerOrder | null {
-  const drinkId = ctx.rng.weighted(sellableEntries(bar, archetype.drinks));
+  // A few guests ask for exactly what you don't carry, to nudge you to widen the menu.
+  const unstocked = ctx.rng.chance(BALANCE.unstockedRequestChance) ? pickUnstocked(ctx, bar, archetype) : null;
+  const unstockedDrink = unstocked && ITEMS[unstocked].kind === 'drink';
+  const drinkId = unstockedDrink ? unstocked : pickStocked(ctx, bar, archetype.drinks, 'drink');
   if (!drinkId) return null;
   let snackId: ItemId | null = null;
-  if (ctx.rng.chance(archetype.snackChance)) snackId = ctx.rng.weighted(sellableEntries(bar, archetype.snacks));
-  const karaoke = ctx.rng.chance(archetype.karaokeChance);
-  return { drinkId, snackId, karaoke };
+  if (unstocked && !unstockedDrink) snackId = unstocked;
+  else if (ctx.rng.chance(archetype.snackChance)) snackId = pickStocked(ctx, bar, archetype.snacks, 'snack');
+  const karaoke = !unstocked && ctx.rng.chance(archetype.karaokeChance);
+  return { drinkId, snackId, karaoke, wantsUnstocked: Boolean(unstocked), unstockedItem: unstocked };
 }
 
 function spawnCustomer(ctx: SimContext, bar: BarState): void {
@@ -152,8 +185,18 @@ function spawnCustomer(ctx: SimContext, bar: BarState): void {
   if (!order) return;
   const drink = ITEMS[order.drinkId];
   const snack = order.snackId ? ITEMS[order.snackId] : null;
-  // Karaoke-seekers at a bar with no machine take a quick look around and walk out.
-  const patience = order.karaoke && !bar.hasKaraoke ? BALANCE.noKaraokeLeaveSec : archetype.patienceSec * rng.range(0.9, 1.1);
+  // Karaoke-seekers at a bar with no machine take a quick look around and walk out;
+  // guests asking for something you don't carry wait a little, then leave disappointed.
+  const patience =
+    order.karaoke && !bar.hasKaraoke
+      ? BALANCE.noKaraokeLeaveSec
+      : order.wantsUnstocked
+        ? BALANCE.unstockedLeaveSec * rng.range(0.9, 1.1)
+        : archetype.patienceSec * rng.range(0.9, 1.1);
+  if (order.unstockedItem) {
+    const asked = night.stats[bar.id].asked;
+    asked[order.unstockedItem] = (asked[order.unstockedItem] ?? 0) + 1;
+  }
   const customer: Customer = {
     id: `c-${state.nextCustomerId++}`,
     barId: bar.id,
@@ -194,7 +237,7 @@ function failCustomer(
   const bar = ctx.state.bars[customer.barId];
   removeCustomer(night, customer.id);
   const stats = night.stats[customer.barId];
-  if (reason === 'patience' || reason === 'no_karaoke') stats.walkouts += 1;
+  if (reason === 'patience' || reason === 'no_karaoke' || reason === 'not_stocked') stats.walkouts += 1;
   else stats.failed += 1;
   if (bar) bar.hype = Math.max(0, bar.hype - BALANCE.hypeLossOnFail);
   // Player mistakes and walkouts at the bar you're watching break the streak;
@@ -278,9 +321,10 @@ export function serveCustomer(
   }
 
   const revenue = ITEMS[drinkId].price + (snack !== null ? ITEMS[snack].price : 0) + (karaoke ? BALANCE.karaokeFee : 0);
-  const comboMult = 1 + Math.min(state.combo, BALANCE.comboTipCap) * BALANCE.comboTipPerStep;
+  // The hotter your combo, the more likely the guest tips (staff serves get the base chance).
   const feverMult = state.fever.active ? BALANCE.feverTipMultiplier : 1;
-  const tip = Math.round(revenue * ARCHETYPES[customer.archetypeId].tipRate * comboMult * feverMult);
+  const tipped = ctx.rng.chance(tipChance(state, by));
+  const tip = tipped ? Math.round(revenue * ARCHETYPES[customer.archetypeId].tipRate * BALANCE.tipSizeMultiplier * feverMult) : 0;
 
   state.cash += revenue + tip;
   state.lifetimeEarnings += revenue + tip;
@@ -300,6 +344,13 @@ export function serveCustomer(
   return ok({ outcome: 'served', revenue, tip, combo: state.combo, fever: feverNow });
 }
 
+/** Chance the next guest tips: grows with your combo, certain during Rainbow Fever. */
+export function tipChance(state: { combo: number; fever: { active: boolean } }, by: ServeActor = 'player'): number {
+  if (state.fever.active) return 1;
+  const steps = by === 'player' ? Math.min(state.combo, BALANCE.comboTipCap) : 0;
+  return Math.min(1, BALANCE.tipBaseChance + steps * BALANCE.comboTipChancePerStep);
+}
+
 function staffAttempt(ctx: SimContext, staff: StaffMember, bar: BarState): boolean {
   const night = ctx.state.night;
   if (!night) return false;
@@ -307,6 +358,7 @@ function staffAttempt(ctx: SimContext, staff: StaffMember, bar: BarState): boole
   for (const c of night.customers) {
     if (c.barId !== bar.id || night.elapsed - c.arrivedAt < BALANCE.staffReactionSec) continue;
     if (c.order.karaoke && bar.hasKaraoke && (night.karaokeBusy[bar.id] ?? 0) > 0) continue; // wait for the mic
+    if (c.order.unstockedItem && !inStock(bar, c.order.unstockedItem)) continue; // nothing to pour: they'll leave
     if (!target || c.patience < target.patience) target = c;
   }
   if (!target) return false;
@@ -353,8 +405,11 @@ export function stepNight(ctx: SimContext, dt: number): boolean {
   for (const customer of [...night.customers]) {
     customer.patience -= dt;
     if (customer.patience <= 0) {
-      const noMachine = customer.order.karaoke && !state.bars[customer.barId]?.hasKaraoke;
-      failCustomer(ctx, customer, noMachine ? 'no_karaoke' : 'patience', 'none', null);
+      const bar = state.bars[customer.barId];
+      const noMachine = customer.order.karaoke && !bar?.hasKaraoke;
+      const unstocked = customer.order.unstockedItem;
+      const stillMissing = unstocked !== null && bar !== undefined && !inStock(bar, unstocked);
+      failCustomer(ctx, customer, noMachine ? 'no_karaoke' : stillMissing ? 'not_stocked' : 'patience', 'none', null);
     }
   }
 

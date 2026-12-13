@@ -3,9 +3,15 @@ export const BALANCE = {
   startingCash: 50_000,
   /** An item at or below this many units (but above 0) counts as running low in the UI. */
   lowStockQty: 4,
+  /** Wholesale markup applied to every item's base unit cost (1.05 = stock costs 5% more). */
+  stockCostMultiplier: 1.05,
+  /** Share of walk-ins who ask for something the bar sells but has none of ("Do you have sake?"). */
+  unstockedRequestChance: 0.05,
+  /** How long those guests wait before leaving disappointed (s). */
+  unstockedLeaveSec: 6,
   rentPeriodDays: 7,
 
-  nightDurationSec: 50,
+  nightDurationSec: 60,
   /** No new walk-ins during the final seconds of the night ("last call"). */
   lastCallSec: 4,
   /** Fixed step used by tick() so automated tests are deterministic. */
@@ -15,9 +21,15 @@ export const BALANCE = {
   feverDurationSec: 10,
   feverTipMultiplier: 2,
   feverSpawnMultiplier: 0.8,
-  /** Tip bonus per combo step, capped at comboTipCap steps. */
-  comboTipPerStep: 0.05,
+  /**
+   * Tips are a chance, not a given: base chance per serve, +comboTipChancePerStep for every combo
+   * step you're on (capped at comboTipCap steps), and a guaranteed tip during Rainbow Fever.
+   * A tip is worth revenue × the guest's tipRate × tipSizeMultiplier (×2 more in Fever).
+   */
+  tipBaseChance: 0.25,
+  comboTipChancePerStep: 0.065,
   comboTipCap: 10,
+  tipSizeMultiplier: 2.5,
 
   hypeGainOnServe: 0.02,
   hypeLossOnFail: 0.04,

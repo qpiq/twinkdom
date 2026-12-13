@@ -29,6 +29,9 @@ export interface CustomerOrder {
   snackId: ItemId | null;
   /** Wants a karaoke session (needs the bar's machine to be free). */
   karaoke: boolean;
+  /** Asked for something the bar sells but had none of when they walked in (`unstockedItem`). */
+  wantsUnstocked: boolean;
+  unstockedItem: ItemId | null;
 }
 
 /** What the speech bubble may reveal: tier + family of each wanted item. */
@@ -67,6 +70,8 @@ export interface BarNightStats {
   /** No player and no staff: the bar stayed dark tonight. */
   closed: boolean;
   karaokeSessions: number;
+  /** Guests who asked for an item the bar had none of, by item: a nudge to stock it. */
+  asked: Partial<Record<ItemId, number>>;
 }
 
 export interface NightState {
@@ -159,7 +164,7 @@ export function fail<T = undefined>(error: string): ActionResult<T> {
 }
 
 export function emptyBarStats(): BarNightStats {
-  return { served: 0, servedByStaff: 0, failed: 0, walkouts: 0, turnedAway: 0, leftAtClose: 0, revenue: 0, tips: 0, wages: 0, spoiled: {}, closed: false, karaokeSessions: 0 };
+  return { served: 0, servedByStaff: 0, failed: 0, walkouts: 0, turnedAway: 0, leftAtClose: 0, revenue: 0, tips: 0, wages: 0, spoiled: {}, closed: false, karaokeSessions: 0, asked: {} };
 }
 
 export function createInitialState(seed: number): GameState {

@@ -266,6 +266,8 @@ button { font: inherit; color: inherit; }
 .combo { font-weight: 900; font-size: 18px; color: #fff; text-shadow: 0 2px 0 #a3207a, 0 0 12px #ff5ec8; min-width: 110px; text-align: center; }
 .combo.pop { animation: combo-pop 0.35s ease; }
 .combo.broken { animation: combo-shake 0.4s ease; color: #a8c0ff; text-shadow: 0 2px 0 #2a2a5a; }
+.tip-chance { font-size: 11.5px; font-weight: 800; color: #c8ffe0; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6); white-space: nowrap; }
+.tip-chance.hot { color: #7dffb0; text-shadow: 0 0 8px rgba(125, 255, 176, 0.8), 0 1px 2px rgba(0, 0, 0, 0.6); }
 @keyframes combo-pop { 40% { transform: scale(1.35) rotate(-4deg); } }
 @keyframes combo-shake { 20%, 60% { transform: translateX(-5px); } 40%, 80% { transform: translateX(5px); } }
 .fever-meter { position: relative; display: flex; gap: 3px; }
@@ -331,7 +333,7 @@ button { font: inherit; color: inherit; }
 .order-tiers { display: flex; gap: 10px; font-size: 10px; font-weight: 900; }
 .order-tiers span { color: color-mix(in srgb, var(--c) 70%, black); }
 .tray-wrap { position: absolute; left: 50%; bottom: max(10px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; }
-.tray-status { padding: 4px 14px; border-radius: 99px; background: rgba(20, 8, 30, 0.72); color: #fff; font-size: 13px; white-space: nowrap; }
+.tray-status { padding: 5px 16px; border-radius: 99px; background: rgba(20, 8, 30, 0.72); color: #fff; font-size: 14px; white-space: nowrap; }
 .tray-status i { opacity: 0.75; }
 .tray-status.nudge { animation: nudge 0.45s ease; box-shadow: 0 0 0 3px var(--pink); }
 @keyframes nudge { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
@@ -351,12 +353,12 @@ button { font: inherit; color: inherit; }
 .tray { display: grid; gap: 6px; padding: 10px 12px; border-radius: 22px; background: var(--glass); box-shadow: var(--shadow); }
 .tray-row { display: flex; gap: 6px; align-items: center; }
 .tray-label { width: 52px; font-size: 11px; font-weight: 800; color: var(--ink-soft); text-transform: uppercase; }
-.tray-btn { position: relative; width: 62px; height: 62px; border: 0; border-radius: 16px; background: #fff; cursor: pointer; box-shadow: inset 0 0 0 2.5px color-mix(in srgb, var(--c, #ddd) 70%, white), 0 3px 0 color-mix(in srgb, var(--c, #ddd) 70%, #8a5a9a); transition: transform 0.08s; }
+.tray-btn { position: relative; width: 70px; height: 70px; border: 0; border-radius: 16px; background: #fff; cursor: pointer; box-shadow: inset 0 0 0 2.5px color-mix(in srgb, var(--c, #ddd) 70%, white), 0 3px 0 color-mix(in srgb, var(--c, #ddd) 70%, #8a5a9a); transition: transform 0.08s; }
 .tray-btn:hover { transform: translateY(-2px); }
 .tray-btn:active { transform: translateY(2px); }
 .tray-btn.sel { background: color-mix(in srgb, var(--c, #ff5ec8) 35%, white); box-shadow: 0 0 0 3px var(--pink), 0 3px 0 #a3207a; transform: translateY(-3px); }
 .tray-btn.empty { filter: grayscale(1); opacity: 0.55; }
-.tray-icon { width: 48px; height: 48px; }
+.tray-icon { width: 56px; height: 56px; }
 .tray-btn kbd { position: absolute; left: 3px; top: 3px; font: 800 10px var(--font); color: var(--ink-soft); }
 .tray-btn .qty { position: absolute; right: -5px; top: -5px; min-width: 22px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--ink); color: #fff; font-size: 11px; font-weight: 800; display: grid; place-items: center; }
 .tray-btn.empty .qty { background: #ff4d6d; }
@@ -471,9 +473,16 @@ body.fever .fever-frame { opacity: 1; animation: fever-spin 1.2s linear infinite
   .close-early { bottom: auto; top: 112px; right: auto; left: 8px; }
   .lot-card { left: 10px; right: 10px; width: auto; top: auto; bottom: 10px; }
   .rent-chip small { display: none; }
-  .tray-btn { width: 48px; height: 48px; border-radius: 12px; }
-  .tray-icon { width: 36px; height: 36px; }
+  /* Phones: one 5-wide grid of big buttons (drinks, then snacks) instead of two cramped 7-wide rows. */
+  .tray-wrap { left: 6px; right: 6px; transform: none; bottom: max(6px, env(safe-area-inset-bottom)); }
+  .tray { width: 100%; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; padding: 10px; border-radius: 20px; }
+  .tray-row { display: contents; }
+  .tray-btn { width: 100%; height: auto; aspect-ratio: 1; max-height: 76px; border-radius: 16px; }
+  .tray-icon { width: 74%; height: 74%; }
+  .tray-btn kbd { display: none; }
+  .tray-btn .qty { right: -3px; top: -4px; min-width: 24px; height: 22px; font-size: 12px; }
   .tray-label { display: none; }
+  .tray-status { max-width: 100%; white-space: normal; text-align: center; font-size: 13px; border-radius: 14px; }
   .other-bars { display: none; }
   .stock-panel { top: 132px; bottom: auto; max-height: 30vh; width: 92px; padding: 6px; gap: 3px; border-radius: 12px; }
   .stock-panel h4 { display: none; }
@@ -483,7 +492,7 @@ body.fever .fever-frame { opacity: 1; animation: fever-spin 1.2s linear infinite
   .sp-count { font-size: 0; }
   .sp-count::after { content: attr(data-n); font-size: 11px; }
   .sp-bar { height: 5px; }
-  .order-icon { width: 24px; height: 24px; }
+  .order-icon { width: 30px; height: 30px; }
   .bubble { padding: 4px 5px 3px; border-radius: 12px; }
   .order-tiers { font-size: 8px; gap: 6px; }
   .bubble .cue { font-size: 12px; left: -8px; top: -8px; }
@@ -543,3 +552,10 @@ body.fever .fever-frame { opacity: 1; animation: fever-spin 1.2s linear infinite
 .press-start small { font-size: 13px; font-weight: 800; color: #b0307e; }
 @keyframes press-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
 @media (prefers-reduced-motion: reduce) { .title-screen.gated .press-start { animation: none; } }
+
+/* Guest asking for something you don't carry */
+.bubble.unstocked { box-shadow: 0 0 0 3px #ffb020, 0 6px 14px rgba(60, 0, 40, 0.3); }
+.unstocked-tag { display: block; margin-top: 2px; padding: 1px 6px; border-radius: 8px; background: #fff0d0; color: #a35a00; font-size: 10px; font-weight: 900; white-space: nowrap; }
+.tray-status .unstocked-msg { color: #ffd27a; }
+.asked-line { margin: 10px 0 0; padding: 8px 12px; border-radius: 12px; background: #fff3d6; color: #8a5600; font-size: 13px; text-align: left; }
+.stock-alert .asked-line { margin: 6px 0 0; padding: 0; background: none; }

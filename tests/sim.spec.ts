@@ -41,7 +41,7 @@ test('morning: starter bar, lot purchase with custom name, tier-gated restock, s
   expect(r.start).toMatchObject({ phase: 'MORNING', day: 1, daysUntilRent: 6, totalWeeklyRent: 40000, activeBarId: 'lot-01', playerBarId: 'lot-01' });
   expect(r.start.ownedBars).toHaveLength(1);
   expect(r.cocktail.ok).toBe(false); // mid-tier drink at a tiny bar
-  expect(r.beer).toMatchObject({ ok: true, value: { cost: 1500, stock: 10 } });
+  expect(r.beer).toMatchObject({ ok: true, value: { cost: 1580, stock: 10 } });
   expect(r.tooPricey.ok).toBe(false);
   expect(r.start.cash).toBe(50000);
   expect(r.cantAfford.ok).toBe(false);
@@ -311,4 +311,78 @@ test('bartender names: featured names show up, never duplicated in roster + pool
   });
   expect(r.featuredSeen).toHaveLength(9);
   expect(r.dupes).toBe(0);
+});
+
+test('orders come from the shelves; ~5% of guests ask for something you do not carry', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const g = window.__GAME__!;
+    g.setCash(10_000_000);
+    // Stock only beer + edamame (topped up every morning), leaving chuhai/sake/chips empty.
+    let total = 0;
+    let unstocked = 0;
+    let badNormal = 0;
+    const seen = new Set<string>();
+    for (let night = 0; night < 30; night++) {
+      g.restock('lot-01', 'beer', 300);
+      g.restock('lot-01', 'edamame', 300);
+      g.startNight();
+      for (let i = 0; i < 2000 && g.getState().phase === 'NIGHT'; i++) {
+        g.tick(0.05);
+        for (const c of g.getCustomers('lot-01')) {
+          if (seen.has(c.id)) continue;
+          seen.add(c.id);
+          total++;
+          if (c.order.wantsUnstocked) {
+            unstocked++;
+            if (!['chuhai', 'sake', 'chips'].includes(c.order.unstockedItem ?? '')) badNormal++;
+          } else if (c.order.drinkId !== 'beer' || (c.order.snackId !== null && c.order.snackId !== 'edamame')) badNormal++;
+        }
+      }
+      if (g.getState().phase === 'NIGHT') g.endNight();
+      if (g.getState().phase === 'RENT_CHECK') g.continueAfterRent();
+    }
+    const asked = g.getState().lastNightReport;
+    return { total, unstocked, badNormal, report: Boolean(asked) };
+  });
+  console.log(`guests ${r.total}, asked for unstocked ${r.unstocked} (${((100 * r.unstocked) / r.total).toFixed(1)}%)`);
+  expect(r.badNormal).toBe(0);
+  expect(r.unstocked / r.total).toBeGreaterThan(0.02);
+  expect(r.unstocked / r.total).toBeLessThan(0.09);
+});
+
+test('tips: a higher combo makes a tip more likely; Rainbow Fever always tips', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const g = window.__GAME__!;
+    g.setCash(10_000_000);
+    const low = { n: 0, tips: 0 };
+    const high = { n: 0, tips: 0 };
+    const fever = { n: 0, tips: 0 };
+    for (let night = 0; night < 25; night++) {
+      for (const id of ['beer', 'chuhai', 'sake', 'edamame', 'chips']) g.restock('lot-01', id, 200);
+      g.startNight();
+      for (let i = 0; i < 2000 && g.getState().phase === 'NIGHT'; i++) {
+        g.tick(0.05);
+        for (const c of g.getCustomers('lot-01')) {
+          if (c.order.karaoke || c.order.wantsUnstocked) continue;
+          const res = g.serveCustomer('lot-01', c.id, c.order.drinkId, c.order.snackId);
+          if (!res.ok || res.value.outcome !== 'served') continue;
+          const bucket = res.value.fever ? fever : res.value.combo <= 2 ? low : res.value.combo >= 9 ? high : null;
+          if (!bucket) continue;
+          bucket.n++;
+          if (res.value.tip > 0) bucket.tips++;
+        }
+      }
+      if (g.getState().phase === 'NIGHT') g.endNight();
+      if (g.getState().phase === 'RENT_CHECK') g.continueAfterRent();
+    }
+    return { low, high, fever };
+  });
+  const rate = (b: { n: number; tips: number }) => b.tips / Math.max(1, b.n);
+  console.log(`tip rate combo≤2 ${(rate(r.low) * 100).toFixed(0)}% (n=${r.low.n}), combo≥9 ${(rate(r.high) * 100).toFixed(0)}% (n=${r.high.n}), fever ${(rate(r.fever) * 100).toFixed(0)}% (n=${r.fever.n})`);
+  expect(r.low.n).toBeGreaterThan(10);
+  expect(r.high.n).toBeGreaterThan(10);
+  expect(rate(r.high)).toBeGreaterThan(rate(r.low) + 0.25);
+  expect(rate(r.fever)).toBe(1);
 });

@@ -4,7 +4,7 @@ import type { ArchetypeId, ItemId } from './catalog';
 import type { MilestoneId, NightReport, RentReport } from './state';
 
 export type ServeActor = 'player' | 'staff';
-export type FailReason = 'wrong_order' | 'out_of_stock' | 'staff_mistake' | 'patience' | 'no_karaoke';
+export type FailReason = 'wrong_order' | 'out_of_stock' | 'staff_mistake' | 'patience' | 'no_karaoke' | 'not_stocked';
 
 export interface GameEvents {
   phaseChanged: { from: Phase; to: Phase; day: number };

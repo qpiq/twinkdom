@@ -265,7 +265,15 @@ export function textSpriteCanvas(text: string, color: string, w = 256, h = 96): 
 
 export function drawPopupText(ctx: CanvasRenderingContext2D, text: string, color: string, w: number, h: number): void {
   ctx.clearRect(0, 0, w, h);
-  ctx.font = `900 ${Math.round(h * 0.6)}px "Segoe UI", sans-serif`;
+  // Shrink long labels ("💰 TIP +¥12,000") so they never clip at the canvas edge.
+  let size = Math.round(h * 0.6);
+  ctx.font = `900 ${size}px "Segoe UI", sans-serif`;
+  const maxW = w - 16;
+  const width = ctx.measureText(text).width;
+  if (width > maxW) {
+    size = Math.max(12, Math.floor((size * maxW) / width));
+    ctx.font = `900 ${size}px "Segoe UI", sans-serif`;
+  }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';

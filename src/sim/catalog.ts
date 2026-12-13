@@ -1,4 +1,5 @@
 /** Drinks, snacks and customer archetypes. Pure data + lookups. */
+import { BALANCE } from './balance';
 
 export type Tier = 'cheap' | 'mid' | 'premium';
 export const TIERS: readonly Tier[] = ['cheap', 'mid', 'premium'];
@@ -37,8 +38,9 @@ export interface CatalogItem {
   perishable: boolean;
 }
 
-const item = (id: ItemId, name: string, jpName: string, kind: ItemKind, tier: Tier, unitCost: number, price: number): CatalogItem => ({
-  id, name, jpName, kind, tier, family: id, unitCost, price, perishable: kind === 'snack',
+/** `baseCost` is the wholesale list price; what the player pays includes BALANCE.stockCostMultiplier. */
+const item = (id: ItemId, name: string, jpName: string, kind: ItemKind, tier: Tier, baseCost: number, price: number): CatalogItem => ({
+  id, name, jpName, kind, tier, family: id, unitCost: Math.round(baseCost * BALANCE.stockCostMultiplier), price, perishable: kind === 'snack',
 });
 
 /** Listed cheap -> expensive within each kind (UI order follows this). */

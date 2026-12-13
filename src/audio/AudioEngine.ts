@@ -108,6 +108,17 @@ export class AudioEngine {
     };
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
+    // Build the whole audio graph (reverb, noise, scheduler) right away so the first tap only has
+    // to resume it. If the browser already allows autoplay for this site, music starts immediately.
+    this.prepare();
+  }
+
+  private readonly runningListeners: (() => void)[] = [];
+
+  /** Call `cb` once audio is actually running (right away if it already is). */
+  onRunning(cb: () => void): void {
+    if (this.ctx?.state === 'running') cb();
+    else this.runningListeners.push(cb);
   }
 
   get started(): boolean {
@@ -120,14 +131,28 @@ export class AudioEngine {
   }
 
   unlock(): void {
-    if (this.ctx) {
-      void this.ctx.resume();
-      return;
-    }
+    if (!this.ctx) this.prepare();
+    if (this.ctx && this.ctx.state !== 'running') void this.ctx.resume();
+  }
+
+  /** Create the context + graph and queue the wanted song. May start suspended until a user gesture. */
+  private prepare(): void {
+    if (this.ctx) return;
     const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctor) return;
-    const ctx = new Ctor();
+    let ctx: AudioContext;
+    try {
+      ctx = new Ctor({ latencyHint: 'interactive' });
+    } catch {
+      return;
+    }
     this.ctx = ctx;
+    ctx.addEventListener('statechange', () => {
+      if (ctx.state !== 'running') return;
+      for (const cb of this.runningListeners.splice(0)) cb();
+    });
+    // Some browsers resume a fresh context on their own when autoplay is allowed.
+    void ctx.resume().catch(() => undefined);
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.ratio.value = 3;
@@ -191,15 +216,21 @@ export class AudioEngine {
     this.wantedSong = id;
     const ctx = this.ctx;
     if (!ctx || this.song === id) return;
-    // Dip, switch at a bar boundary feel, swell back.
     const g = this.musicBus.gain;
     g.cancelScheduledValues(ctx.currentTime);
-    g.setTargetAtTime(0.0001, ctx.currentTime, 0.12);
-    g.setTargetAtTime(0.55, ctx.currentTime + 0.5, 0.25);
+    if (this.song === null) {
+      // First song: start on the very first beat at full level, no fade.
+      g.setValueAtTime(0.55, ctx.currentTime);
+      this.nextTime = ctx.currentTime + 0.03;
+    } else {
+      // Song change: dip, switch, swell back.
+      g.setTargetAtTime(0.0001, ctx.currentTime, 0.12);
+      g.setTargetAtTime(0.55, ctx.currentTime + 0.5, 0.25);
+      this.nextTime = ctx.currentTime + 0.5;
+    }
     this.song = id;
     this.step = 0;
     this.songStartStep = this.stepsPlayed;
-    this.nextTime = ctx.currentTime + 0.5;
     if (this.timer === null) this.timer = window.setInterval(() => this.schedule(), 25);
   }
 
@@ -261,16 +292,15 @@ export class AudioEngine {
   }
 
   /**
-   * Title theme: Disco Pop. Loops 4 bars; every other loop swaps the hook for a sparkly arp,
-   * and the very first loop builds up (no hook, filtered strings) so the drop lands on loop 2.
+   * Title theme: Disco Pop. Full groove from the first beat; loops alternate between a sparkly
+   * arp (first) and the pop hook.
    */
   private playDisco(step: number, t: number, s16: number): void {
     const chord = SONGS.title.chords[Math.floor(step / 16)];
     const s = step % 16;
     const loop = Math.floor((this.stepsPlayed - this.songStartStep) / 64);
-    const intro = loop === 0;
     // Drums: four-on-the-floor, clap+snare on 2 & 4, open hat on every offbeat, 16th tambourine.
-    if (s % 4 === 0) this.kick(t, intro && step < 32 ? 0.6 : 0.95);
+    if (s % 4 === 0) this.kick(t, 0.95);
     if (s === 4 || s === 12) {
       this.clap(t, 0.45);
       this.snare(t, 0.35);
@@ -284,14 +314,13 @@ export class AudioEngine {
       this.slapBass(t, chord.bass + (s % 4 === 2 ? 12 : 0) + (s % 4 === 2 ? 0 : walk), s16 * 1.5, s % 4 === 2);
     }
     // Strings: a lush sustained pad plus syncopated stabs.
-    if (s === 0) for (const n of chord.voicing) this.pad(t, n - 12, s16 * 16, intro ? 0.035 : 0.05);
-    if ([0, 3, 6, 10].includes(s) && !(intro && step < 32)) {
+    if (s === 0) for (const n of chord.voicing) this.pad(t, n - 12, s16 * 16, 0.05);
+    if ([0, 3, 6, 10].includes(s)) {
       for (const n of chord.voicing.slice(-3)) this.brass(t, n, s16 * (s === 0 ? 1.6 : 0.9), 0.06, true);
     }
     // String swoop up into the downbeat at the end of each loop.
     if (step === 56) this.swoop(t, 60, 84, s16 * 8);
-    // Melody: the pop hook on even loops (doubled an octave up with a bell), sparkle arp on odd loops.
-    if (intro) return;
+    // Melody: sparkle arp on even loops (so it starts on beat one), the pop hook on odd loops (doubled by a bell).
     if (loop % 2 === 1) {
       const lead = TITLE_HOOK[step];
       if (lead >= 0) {
