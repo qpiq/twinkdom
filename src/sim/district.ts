@@ -41,12 +41,12 @@ export interface DistrictSlot {
 export const STARTER_SLOT_ID = 'lot-01';
 
 export const DISTRICT_SLOTS: readonly DistrictSlot[] = [
-  { id: 'lot-01', address: 'Naka-dōri 2-14 (back alley)', tier: 'tiny', defaultName: 'Little Rainbow', x: -6, z: 3 },
-  { id: 'lot-02', address: 'Naka-dōri 2-17', tier: 'tiny', defaultName: 'Lantern Nook', x: -3, z: 3 },
-  { id: 'lot-03', address: 'Sakura Lane 1-4', tier: 'tiny', defaultName: 'Peach Tumbler', x: 3, z: 3 },
-  { id: 'lot-04', address: 'Sakura Lane 1-9', tier: 'tiny', defaultName: 'Neon Mochi', x: 6, z: 3 },
-  { id: 'lot-05', address: 'Crosswalk Corner 3-1', tier: 'corner', defaultName: 'Prism Lounge', x: -5, z: -1.5 },
-  { id: 'lot-06', address: 'Crosswalk Corner 3-2', tier: 'corner', defaultName: 'Velvet Koi', x: 0, z: -1.5 },
+  { id: 'lot-01', address: 'Naka-dōri 2-14 (back alley)', tier: 'tiny', defaultName: 'King', x: -6, z: 3 },
+  { id: 'lot-02', address: 'Naka-dōri 2-17', tier: 'tiny', defaultName: 'Queen', x: -3, z: 3 },
+  { id: 'lot-03', address: 'Sakura Lane 1-4', tier: 'tiny', defaultName: 'Kingdom', x: 3, z: 3 },
+  { id: 'lot-04', address: 'Sakura Lane 1-9', tier: 'tiny', defaultName: 'Queendom', x: 6, z: 3 },
+  { id: 'lot-05', address: 'Crosswalk Corner 3-1', tier: 'corner', defaultName: 'Friends', x: -5, z: -1.5 },
+  { id: 'lot-06', address: 'Crosswalk Corner 3-2', tier: 'corner', defaultName: 'Taiwan bar', x: 0, z: -1.5 },
   { id: 'lot-07', address: 'Pride Plaza 4-6', tier: 'corner', defaultName: 'Starlight Sour', x: 5, z: -1.5 },
   { id: 'lot-08', address: 'Main Avenue 5-1', tier: 'flagship', defaultName: 'Club Aurora', x: -3.5, z: -6 },
   { id: 'lot-09', address: 'Main Avenue 5-8', tier: 'flagship', defaultName: 'Twinkdom Tower', x: 3.5, z: -6 },

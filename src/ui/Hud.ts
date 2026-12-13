@@ -1217,7 +1217,7 @@ export class Hud {
   }
 
   private titleModal(): HTMLElement {
-    const name = h('input', { class: 'name-input', maxLength: BALANCE.maxBarNameLength, placeholder: 'Little Rainbow', value: '' });
+    const name = h('input', { class: 'name-input', maxLength: BALANCE.maxBarNameLength, placeholder: DISTRICT_SLOTS[0].defaultName, value: '' });
     const faces = (['twink', 'bear', 'clubber', 'salaryman', 'vip'] as const).map((a, i) =>
       img(portraitUrl({ kind: 'customer', archetype: a, seed: 3000 + i * 71 }), 'title-face'),
     );
@@ -1234,7 +1234,7 @@ export class Hud {
     const card = this.modal(
       'title-modal',
       h('div', { class: 'title-faces' }, ...faces),
-      h('p', { class: 'tagline' }, 'New in Tokyo with one tiny bar in Ni-chōme. Serve with heart, survive rent day, and make the whole gay town yours. 🏳️‍🌈'),
+      h('p', { class: 'tagline' }, 'Based on a real Nichome Story'),
       h('label', { class: 'field' }, h('span', null, 'Name your first bar'), name),
       h('button', { class: 'cta', type: 'button', onclick: start }, '✨ Open the doors'),
       h(
@@ -1247,7 +1247,30 @@ export class Hud {
         h('li', null, `🏮 Rent is due every ${BALANCE.rentPeriodDays} days. Own all ${DISTRICT_SLOTS.length} lots for a full week to win.`),
       ),
     );
-    return h('div', { class: 'title-screen' }, titleBackdrop(), h('div', { class: 'title-stack' }, logo, card));
+    // Browsers only allow sound after a click/tap/key, so the title opens on an arcade-style
+    // "TAP TO START" gate: that first gesture starts the disco theme, then the menu card appears.
+    const gated = !this.audio.started || this.audio.status().state !== 'running';
+    const screen = h('div', { class: `title-screen ${gated ? 'gated' : ''}` });
+    const pressStart = h('button', { class: 'press-start', type: 'button' }, h('span', null, '▶ TAP TO START'), h('small', null, '🎵 sound on · click, tap or press any key'));
+    const openGate = (e?: Event) => {
+      if (!screen.classList.contains('gated')) return;
+      e?.preventDefault();
+      this.audio.unlock();
+      screen.classList.remove('gated');
+      window.removeEventListener('keydown', onKey);
+      // Focus the name field so Enter starts the game right away.
+      requestAnimationFrame(() => name.focus({ preventScroll: true }));
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (!screen.isConnected) return window.removeEventListener('keydown', onKey);
+      openGate(e);
+    };
+    if (gated) {
+      window.addEventListener('keydown', onKey);
+      screen.addEventListener('pointerdown', (e) => openGate(e));
+    }
+    screen.append(titleBackdrop(), h('div', { class: 'title-stack' }, logo, pressStart, card));
+    return screen;
   }
 
   /** Day 1: the starter bar opens with nothing on the shelves. Point the player at the Stock tab. */

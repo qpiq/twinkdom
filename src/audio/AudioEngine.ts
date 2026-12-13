@@ -3,6 +3,7 @@
  *  - Morning: Acid Jazz / Funk (FM Rhodes 9th/13th chords, slap bass, swung 16th hats)
  *  - Night: Jazz Fusion / Pop (detuned brass stabs + lead, saw pad, octave bass, 4-on-floor);
  *    Rainbow Fever adds a 16th-note arp, open hats and opens the filters.
+ *  - Title: Disco Pop (four-on-the-floor, octave disco bass, string stabs + swoops, pop hook, tambourine)
  *  - SFX: glass clink, ice shake, register chime, combo sparkle, buzzer, rent drum roll + chime, etc.
  */
 
@@ -40,13 +41,13 @@ const SONGS: Record<SongId, Song> = {
     ],
   },
   title: {
-    bpm: 92,
-    swing: 0.1,
+    bpm: 120,
+    swing: 0,
     chords: [
-      { bass: 41, voicing: [64, 67, 69, 72] },
-      { bass: 40, voicing: [62, 67, 71, 74] },
-      { bass: 38, voicing: [65, 69, 72, 76] },
-      { bass: 43, voicing: [65, 71, 76] },
+      { bass: 41, voicing: [64, 69, 72, 76] }, // Fmaj7
+      { bass: 43, voicing: [65, 71, 74, 77] }, // G7
+      { bass: 40, voicing: [64, 67, 71, 74] }, // Em7
+      { bass: 45, voicing: [64, 67, 72, 76] }, // Am7
     ],
   },
 };
@@ -57,6 +58,14 @@ const NIGHT_LEAD = [
   74, -1, -1, 76, -1, -1, 79, -1, 81, -1, 83, -1, 81, -1, -1, -1,
   79, -1, -1, 76, -1, -1, 74, -1, 76, -1, 79, -1, 74, -1, 72, -1,
   72, -1, -1, 74, -1, 76, -1, 79, -1, -1, 81, -1, 84, -1, -1, -1,
+];
+
+// Title pop hook (64 sixteenths, -1 = rest): bouncy, syncopated, C major.
+const TITLE_HOOK = [
+  72, -1, 72, -1, 74, -1, 76, -1, -1, -1, 77, -1, 76, -1, 74, -1,
+  74, -1, 74, -1, 76, -1, 79, -1, -1, -1, 77, -1, 76, -1, 74, -1,
+  76, -1, 76, -1, 79, -1, 83, -1, -1, -1, 81, -1, 79, -1, 76, -1,
+  81, -1, -1, 79, -1, -1, 76, -1, 79, -1, 81, -1, 84, -1, -1, -1,
 ];
 
 // Morning slap bass per bar: [step, semitone offset from root, pop(octave slap)]
@@ -76,6 +85,8 @@ export class AudioEngine {
   private nextTime = 0;
   private step = 0;
   private stepsPlayed = 0;
+  /** stepsPlayed when the current song began, so song-relative loops (intro, A/B sections) restart. */
+  private songStartStep = 0;
   private song: SongId | null = null;
   private wantedSong: SongId = 'title';
   muted = false;
@@ -187,6 +198,7 @@ export class AudioEngine {
     g.setTargetAtTime(0.55, ctx.currentTime + 0.5, 0.25);
     this.song = id;
     this.step = 0;
+    this.songStartStep = this.stepsPlayed;
     this.nextTime = ctx.currentTime + 0.5;
     if (this.timer === null) this.timer = window.setInterval(() => this.schedule(), 25);
   }
@@ -210,22 +222,21 @@ export class AudioEngine {
     const bar = Math.floor(step / 16);
     const s = step % 16;
     const chord = song.chords[bar];
-    if (id === 'morning' || id === 'title') {
-      const title = id === 'title';
+    if (id === 'title') {
+      this.playDisco(step, t, s16);
+      return;
+    }
+    if (id === 'morning') {
       // Drums: kick 0, 7, 10; snare 4, 12; ghosts; swung hats
-      if (!title || bar % 2 === 0) {
-        if (s === 0 || s === 7 || s === 10) this.kick(t, s === 0 ? 0.9 : 0.6);
-        if (s === 4 || s === 12) this.snare(t, 0.55);
-        if (s === 9 || s === 15) this.snare(t, 0.12);
-      }
+      if (s === 0 || s === 7 || s === 10) this.kick(t, s === 0 ? 0.9 : 0.6);
+      if (s === 4 || s === 12) this.snare(t, 0.55);
+      if (s === 9 || s === 15) this.snare(t, 0.12);
       this.hat(t, s % 4 === 2 ? 0.28 : s % 2 === 0 ? 0.18 : 0.09, s === 14);
       // Rhodes comping
       const comp: Record<number, number> = { 0: 3.2, 6: 1, 10: 1.4, 14: 2 };
       if (comp[s] !== undefined) for (const n of chord.voicing) this.rhodes(t, n, comp[s] * s16, s === 0 ? 0.22 : 0.15);
       // Slap bass
-      if (!title) {
-        for (const [st, off, pop] of FUNK_BASS) if (st === s) this.slapBass(t, chord.bass + off, s16 * 1.6, pop);
-      } else if (s === 0 || s === 10) this.slapBass(t, chord.bass, s16 * 5, false);
+      for (const [st, off, pop] of FUNK_BASS) if (st === s) this.slapBass(t, chord.bass + off, s16 * 1.6, pop);
       return;
     }
     // Night: pop fusion
@@ -249,7 +260,89 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Title theme: Disco Pop. Loops 4 bars; every other loop swaps the hook for a sparkly arp,
+   * and the very first loop builds up (no hook, filtered strings) so the drop lands on loop 2.
+   */
+  private playDisco(step: number, t: number, s16: number): void {
+    const chord = SONGS.title.chords[Math.floor(step / 16)];
+    const s = step % 16;
+    const loop = Math.floor((this.stepsPlayed - this.songStartStep) / 64);
+    const intro = loop === 0;
+    // Drums: four-on-the-floor, clap+snare on 2 & 4, open hat on every offbeat, 16th tambourine.
+    if (s % 4 === 0) this.kick(t, intro && step < 32 ? 0.6 : 0.95);
+    if (s === 4 || s === 12) {
+      this.clap(t, 0.45);
+      this.snare(t, 0.35);
+    }
+    if (s % 4 === 2) this.hat(t, 0.3, true);
+    else this.tambourine(t, s % 2 === 1 ? 0.12 : 0.07);
+    if (step === 63) this.snare(t, 0.4); // pickup into the loop
+    // Disco octave bass: root / octave on every 8th, with a walk-up into the next chord.
+    if (s % 2 === 0) {
+      const walk = s === 14 ? 7 : s === 12 ? 5 : 0;
+      this.slapBass(t, chord.bass + (s % 4 === 2 ? 12 : 0) + (s % 4 === 2 ? 0 : walk), s16 * 1.5, s % 4 === 2);
+    }
+    // Strings: a lush sustained pad plus syncopated stabs.
+    if (s === 0) for (const n of chord.voicing) this.pad(t, n - 12, s16 * 16, intro ? 0.035 : 0.05);
+    if ([0, 3, 6, 10].includes(s) && !(intro && step < 32)) {
+      for (const n of chord.voicing.slice(-3)) this.brass(t, n, s16 * (s === 0 ? 1.6 : 0.9), 0.06, true);
+    }
+    // String swoop up into the downbeat at the end of each loop.
+    if (step === 56) this.swoop(t, 60, 84, s16 * 8);
+    // Melody: the pop hook on even loops (doubled an octave up with a bell), sparkle arp on odd loops.
+    if (intro) return;
+    if (loop % 2 === 1) {
+      const lead = TITLE_HOOK[step];
+      if (lead >= 0) {
+        this.brass(t, lead, s16 * 1.8, 0.1, true);
+        this.pluck(t, lead + 12, 0.05);
+      }
+    } else {
+      const tones = chord.voicing;
+      this.pluck(t, tones[s % tones.length] + 12 + (Math.floor(s / 4) % 2) * 12, 0.06);
+    }
+  }
+
   // ------------------------------------------------------------------ voices
+
+  /** Bright, jingly 16th tambourine/shaker. */
+  private tambourine(t: number, vel: number): void {
+    const ctx = this.ctx!;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 9500;
+    bp.Q.value = 1.4;
+    const amp = ctx.createGain();
+    this.env(amp, t, vel, 0.004, 0.07);
+    this.noiseSrc(t, 0.09).connect(bp).connect(amp);
+    this.out(amp, this.musicBus, 0.15);
+  }
+
+  /** Disco string glissando: detuned saws gliding up, swelling into the next bar. */
+  private swoop(t: number, fromMidi: number, toMidi: number, dur: number): void {
+    const ctx = this.ctx!;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(900, t);
+    lp.frequency.exponentialRampToValueAtTime(5200, t + dur);
+    const amp = ctx.createGain();
+    amp.gain.setValueAtTime(0.0001, t);
+    amp.gain.exponentialRampToValueAtTime(0.06, t + dur * 0.9);
+    amp.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.15);
+    lp.connect(amp);
+    this.out(amp, this.musicBus, 0.5);
+    for (const det of [-10, 0, 9]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.detune.value = det;
+      o.frequency.setValueAtTime(mtof(fromMidi), t);
+      o.frequency.exponentialRampToValueAtTime(mtof(toMidi), t + dur);
+      o.connect(lp);
+      o.start(t);
+      o.stop(t + dur + 0.2);
+    }
+  }
 
   private env(g: GainNode, t: number, peak: number, attack: number, decay: number): void {
     g.gain.setValueAtTime(0.0001, t);

@@ -531,3 +531,15 @@ body.fever .fever-frame { opacity: 1; animation: fever-spin 1.2s linear infinite
 .tb-bouncer::after { content: ''; position: absolute; inset: 14%; clip-path: inherit; background: inherit; filter: brightness(1.25); }
 .mgr-grid { padding-top: 10px; }
 .checklist li.warn, .checklist li.bad { white-space: normal; overflow: visible; }
+
+/* ---------- Title: tap-to-start gate (unlocks audio) ---------- */
+.press-start { display: none; }
+.title-screen.gated { cursor: pointer; }
+.title-screen.gated .title-modal { display: none; }
+.title-screen.gated .press-start { display: grid; gap: 6px; margin-top: 34px; padding: 16px 38px; border: 0; border-radius: 999px; cursor: pointer;
+  background: linear-gradient(180deg, #fff 0%, #ffe8f7 100%); color: #4a1778; box-shadow: 0 0 0 5px #4a1778, 0 0 0 9px #fff, 0 14px 30px rgba(90, 0, 80, 0.4);
+  animation: press-pulse 1.1s ease-in-out infinite; }
+.press-start span { font-family: 'Lilita One', 'Arial Black', sans-serif; font-size: 34px; letter-spacing: 2px; }
+.press-start small { font-size: 13px; font-weight: 800; color: #b0307e; }
+@keyframes press-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+@media (prefers-reduced-motion: reduce) { .title-screen.gated .press-start { animation: none; } }

@@ -293,3 +293,22 @@ test('new game starts with empty shelves; stock never refills between days', asy
   expect(r.afterNight.beer ?? 0).toBeLessThanOrEqual(5);
   expect(r.afterNight.chuhai ?? 0).toBe(0);
 });
+
+test('bartender names: featured names show up, never duplicated in roster + pool', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const g = window.__GAME__!;
+    const featured = ['Shogo', 'Tomo', 'Tarou', 'Lukas', 'Ryo', 'Kelvin', 'Akira', 'Bruno', 'Santi'];
+    const seen = new Set<string>();
+    let dupes = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      g.newGame(seed);
+      const names = g.listCandidates().map((c) => c.name);
+      if (new Set(names).size !== names.length) dupes++;
+      names.forEach((n) => seen.add(n));
+    }
+    return { featuredSeen: featured.filter((n) => seen.has(n)), dupes };
+  });
+  expect(r.featuredSeen).toHaveLength(9);
+  expect(r.dupes).toBe(0);
+});
