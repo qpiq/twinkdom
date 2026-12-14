@@ -34,13 +34,11 @@ export interface CatalogItem {
   unitCost: number;
   /** Menu price earned per serve. */
   price: number;
-  /** Perishable items lose a fraction of unsold stock overnight. */
-  perishable: boolean;
 }
 
 /** `baseCost` is the wholesale list price; what the player pays includes BALANCE.stockCostMultiplier. */
 const item = (id: ItemId, name: string, jpName: string, kind: ItemKind, tier: Tier, baseCost: number, price: number): CatalogItem => ({
-  id, name, jpName, kind, tier, family: id, unitCost: Math.round(baseCost * BALANCE.stockCostMultiplier), price, perishable: kind === 'snack',
+  id, name, jpName, kind, tier, family: id, unitCost: Math.round(baseCost * BALANCE.stockCostMultiplier), price,
 });
 
 /** Listed cheap -> expensive within each kind (UI order follows this). */

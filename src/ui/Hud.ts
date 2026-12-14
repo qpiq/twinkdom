@@ -65,6 +65,8 @@ export class Hud {
   private readonly drawerBody: HTMLElement;
   private readonly lotLabel: HTMLElement;
   private drawerTab: DrawerTab | null = null;
+  /** bar + tab the drawer last showed: re-renders of the same view keep their scroll position. */
+  private drawerKey = '';
   private selectedSlot: string | null = null;
   // Night
   private readonly night: HTMLElement;
@@ -151,7 +153,7 @@ export class Hud {
     this.buyBanner = h(
       'div',
       { class: 'panel buy-banner' },
-      h('div', null, h('b', null, '🏮 Pick a lot to open a new bar'), h('small', null, 'Tap any shuttered “FOR LEASE” building on the map. Drag to pan, wheel to zoom.')),
+      h('div', null, h('b', null, '🏮 Pick a lot to open a new bar'), h('small', null, 'Tap any shuttered “FOR LEASE” building on the map. Drag to pan, pinch or wheel to zoom.')),
       h('button', { class: 'btn', type: 'button', onclick: () => this.setView('manage') }, '← Back to my bars'),
     );
     this.lotCard = h('aside', { class: 'panel lot-card' });
@@ -426,7 +428,7 @@ export class Hud {
         null,
         empty.length ? h('b', null, `Empty shelves: ${nm(empty)}. `) : null,
         low.length ? h('b', null, `Running low: ${nm(low)}. `) : null,
-        'Stock doesn’t refill overnight — tap ',
+        'Unsold stock is thrown out every night — tap ',
         h('b', null, '📦 Stock'),
         ' to buy drinks & snacks before opening.',
         lastAsked,
@@ -585,7 +587,8 @@ export class Hud {
 
   private closeDrawer(): void {
     this.drawerTab = null;
-    this.drawer.classList.remove('open');
+    this.drawerKey = '';
+    this.drawer.classList.remove('open', 'tall');
     this.morning.classList.remove('drawer-open');
     this.morningDirty = true;
   }
@@ -598,6 +601,7 @@ export class Hud {
     }
     const tabBtn = (t: DrawerTab, label: string) =>
       h('button', { class: `tab ${this.drawerTab === t ? 'active' : ''}`, type: 'button', onclick: () => this.openDrawer(t) }, label);
+    const stock = this.drawerTab === 'stock';
     const head = h(
       'div',
       { class: 'drawer-head' },
@@ -606,8 +610,17 @@ export class Hud {
       tabBtn('staff', '👥 Staff'),
       h('button', { class: 'icon-btn', type: 'button', title: 'Close', onclick: () => this.closeDrawer() }, '✕'),
     );
-    this.drawerBody.replaceChildren(this.drawerTab === 'stock' ? this.stockView(bar) : this.staffView(bar));
-    this.drawer.replaceChildren(head, this.drawerBody);
+    this.drawer.classList.add('tall');
+    // Every purchase re-renders the drawer. Keep the body element mounted and put its scroll back,
+    // otherwise (notably on phones) each "+1" tap jumps the list back to the top.
+    const key = `${bar.id}:${this.drawerTab}`;
+    const scrollTop = key === this.drawerKey ? this.drawerBody.scrollTop : 0;
+    this.drawerKey = key;
+    this.drawerBody.replaceChildren(stock ? this.stockView(bar) : this.staffView(bar));
+    const oldHead = this.drawerBody.parentNode === this.drawer ? this.drawer.firstElementChild : null;
+    if (oldHead && oldHead !== this.drawerBody) oldHead.replaceWith(head);
+    else this.drawer.replaceChildren(head, this.drawerBody);
+    this.drawerBody.scrollTop = scrollTop;
   }
 
   /** Bar picker in the drawer header so staff/stock can be set bar after bar without closing it. */
@@ -634,7 +647,7 @@ export class Hud {
         { class: `item-card ${ok ? '' : 'locked'}`, style: `--c:${TIER_COLORS[item.tier]}` },
         img(itemIconUrl(id), 'item-icon'),
         h('div', { class: 'item-name' }, item.name, h('small', null, `${item.jpName} · ${tierPips(item.tier)}`)),
-        h('div', { class: 'item-econ' }, `sell ${yen(item.price)}`, h('small', null, `cost ${yen(item.unitCost)}${item.perishable ? ' · spoils' : ''}`)),
+        h('div', { class: 'item-econ' }, `sell ${yen(item.price)}`, h('small', null, `cost ${yen(item.unitCost)}`)),
         h('div', { class: `stock-count ${qty === 0 ? 'zero' : ''}` }, String(qty)),
         ok
           ? h('div', { class: 'qty-btns' }, ...[1, 5, 10].map((n) => h('button', { type: 'button', onclick: () => buy(id, n), title: `Buy ${n} for ${yen(item.unitCost * n)}` }, `+${n}`)))
@@ -659,12 +672,14 @@ export class Hud {
     return h(
       'div',
       { class: 'stock-view' },
-      this.karaokeCard(bar),
+      h('p', { class: 'waste-note' }, '🗑️ Tonight only: anything left unsold at closing is thrown out. Tomorrow starts from zero — buy what you expect to sell.'),
       h('div', { class: 'row quick' }, h('span', null, 'Quick fill:'), ...[10, 20, 30].map((n) => h('button', { class: 'btn small', type: 'button', onclick: () => fillTo(n) }, `to ${n} each`))),
-      h('h4', null, '🍹 Drinks ', h('small', null, '(never spoil)')),
+      h('h4', null, '🍹 Drinks'),
       h('div', { class: 'item-grid' }, ...DRINK_IDS.map(card)),
-      h('h4', null, '🍢 Snacks ', h('small', null, `(${Math.round(BALANCE.snackSpoilageRate * 100)}% of leftovers spoil overnight)`)),
+      h('h4', null, '🍢 Snacks'),
       h('div', { class: 'item-grid' }, ...SNACK_IDS.map(card)),
+      h('h4', null, '🎤 Karaoke'),
+      this.karaokeCard(bar),
     );
   }
 
@@ -1129,7 +1144,10 @@ export class Hud {
       // Only a late, subtle sweat cue: spotting the most impatient guest is the player's call.
       b.el.classList.toggle('low', frac < 0.25);
       b.el.classList.toggle('sel', c.id === this.selectedCustomer);
-      b.el.style.transform = `translate(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px) translate(-50%, -100%) scale(${pos.scale < 1 ? 0.82 : 1})`;
+      // Sit the bubble (and its 8px tail) right on top of the portrait frame, never over the face.
+      const s = pos.scale < 1 ? 0.82 : 1;
+      b.el.style.transformOrigin = '50% 100%';
+      b.el.style.transform = `translate(${pos.x.toFixed(1)}px, ${(pos.y - 9 * s).toFixed(1)}px) translate(-50%, -100%) scale(${s})`;
       b.el.style.zIndex = pos.scale < 1 ? '1' : '2';
     }
     for (const [id, b] of this.bubbles) {
@@ -1305,7 +1323,7 @@ export class Hud {
     const barId = st.barOrder[0];
     const bar = barId ? st.bars[barId] : null;
     const buy = () => {
-      this.closeModal();
+      this.nextModal(); // shows anything queued behind this one, else closes
       if (!barId) return;
       this.setView('manage');
       this.selectLot(barId);
@@ -1321,7 +1339,7 @@ export class Hud {
         h('b', null, bar?.name ?? 'Your bar'),
         ' has no drinks or snacks yet — every order would fail. Buy some stock before opening tonight.',
       ),
-      h('p', { class: 'hint' }, '💡 Stock carries over, but it never refills by itself. Snacks spoil a little each night. Check your shelves every morning!'),
+      h('p', { class: 'hint' }, '💡 Nothing carries over: drinks and snacks left unsold at closing are thrown out. Restock every morning, and don’t over-buy!'),
       h('button', { class: 'cta', type: 'button', onclick: buy }, '📦 Buy stock now'),
     );
   }
@@ -1352,6 +1370,7 @@ export class Hud {
         h('tbody', null, ...rows),
       ),
       askedLine(r.bars.map((b) => b.asked)),
+      soldWastedSummary(r),
       h(
         'div',
         { class: 'report-totals' },
@@ -1542,6 +1561,63 @@ function bounceStars(host: HTMLElement, rnd: () => number): void {
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
+}
+
+/**
+ * Night wrap-up: what sold and what was thrown out at close, item by item, with totals
+ * (sold = menu price earned; wasted = what the leftovers cost to buy). Null if nothing was stocked.
+ */
+function soldWastedSummary(r: NightReport): HTMLElement | null {
+  const sold: Partial<Record<ItemId, number>> = {};
+  const wasted: Partial<Record<ItemId, number>> = {};
+  for (const b of r.bars) {
+    for (const [id, n] of Object.entries(b.sold) as [ItemId, number][]) sold[id] = (sold[id] ?? 0) + n;
+    for (const [id, n] of Object.entries(b.wasted) as [ItemId, number][]) wasted[id] = (wasted[id] ?? 0) + n;
+  }
+  const ids = [...DRINK_IDS, ...SNACK_IDS].filter((id) => (sold[id] ?? 0) > 0 || (wasted[id] ?? 0) > 0);
+  if (!ids.length) return null;
+  let soldUnits = 0;
+  let soldValue = 0;
+  let wastedUnits = 0;
+  const rows = ids.map((id) => {
+    const s = sold[id] ?? 0;
+    const w = wasted[id] ?? 0;
+    soldUnits += s;
+    soldValue += s * ITEMS[id].price;
+    wastedUnits += w;
+    return h(
+      'tr',
+      null,
+      h('td', null, img(itemIconUrl(id), 'sw-icon'), ITEMS[id].name),
+      h('td', { class: 'sw-sold' }, s ? `×${s}` : '—', s ? h('small', null, yen(s * ITEMS[id].price)) : null),
+      h('td', { class: w ? 'sw-wasted' : '' }, w ? `×${w}` : '—', w ? h('small', null, `-${yen(w * ITEMS[id].unitCost)}`) : null),
+    );
+  });
+  return h(
+    'div',
+    { class: 'sold-wasted' },
+    h('h3', null, '📦 Stock tonight'),
+    h(
+      'table',
+      { class: 'report sw-table' },
+      h('thead', null, h('tr', null, h('th', null, 'Item'), h('th', null, 'Sold'), h('th', null, 'Thrown out'))),
+      h('tbody', null, ...rows),
+      h(
+        'tfoot',
+        null,
+        h(
+          'tr',
+          null,
+          h('td', null, 'Total'),
+          h('td', { class: 'sw-sold' }, `×${soldUnits}`, h('small', null, yen(soldValue))),
+          h('td', { class: wastedUnits ? 'sw-wasted' : '' }, `×${wastedUnits}`, h('small', null, wastedUnits ? `-${yen(r.totalWastedCost)}` : yen(0))),
+        ),
+      ),
+    ),
+    wastedUnits
+      ? h('p', { class: 'wasted-line' }, `🗑️ ${wastedUnits} unsold item${wastedUnits === 1 ? '' : 's'} thrown out — ${yen(r.totalWastedCost)} of stock wasted. Buy a little less tomorrow?`)
+      : h('p', { class: 'sw-clean' }, '✨ Sold out clean — nothing wasted!'),
+  );
 }
 
 /** "🛒 Guests asked for: Sake ×2 · Sushi" — items you didn't carry, summed across bars; null if none. */

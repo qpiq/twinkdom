@@ -336,10 +336,19 @@ export class BarScene {
     return out.copy(seat.pos).setY(seat.pos.y + SPRITE_H * 0.42 * seat.scale);
   }
 
+  /** Top-centre edge of a seated guest's portrait frame (where the order bubble sits). */
+  frameTop(customerId: string, out: THREE.Vector3): THREE.Vector3 | null {
+    const a = this.actors.get(customerId);
+    if (!a) return null;
+    const seat = this.seats[a.seat];
+    return out.copy(seat.pos).setY(seat.pos.y + SPRITE_H * 0.5 * seat.scale);
+  }
+
+  /** Screen point (CSS px) just above a guest's portrait frame, for the order bubble. */
   project(customerId: string, width: number, height: number): { x: number; y: number; scale: number } | null {
     const a = this.actors.get(customerId);
     if (!a || a.state === 'gone') return null;
-    if (!this.headPosition(customerId, this.tmp)) return null;
+    if (!this.frameTop(customerId, this.tmp)) return null;
     this.tmp.project(this.camera);
     return { x: ((this.tmp.x + 1) / 2) * width, y: ((1 - this.tmp.y) / 2) * height, scale: this.seats[a.seat].scale };
   }

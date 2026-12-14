@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { BAR_TIERS, DISTRICT_SLOTS, type BarTierId, type DistrictSlot } from '../sim/district';
 import type { GameState } from '../sim/state';
-import { StreetLife } from './StreetLife';
+import { StreetLife, type CrowdSpec } from './StreetLife';
 import { asphaltTexture, facadeTexture, glowTexture, lanternTexture, leaseSignTexture, neonSignTexture, PRIDE } from './textures';
 
 const LOT_SIZE: Record<BarTierId, [number, number, number]> = {
@@ -29,6 +29,11 @@ const CAM_DIR = new THREE.Vector3(1, 1.5, 1).normalize();
 /** Facade window glow at night: owned bars blaze, vacant lots keep a few dim upstairs lights. */
 const LIT_OWNED = 0.55;
 const LIT_VACANT = 0.14;
+/** Outline halo on lots the player can afford: [padding, opacity] per shell, inner crisp, outer soft. */
+const HALO_SHELLS: readonly (readonly [number, number])[] = [[0.05, 0.85], [0.14, 0.28], [0.26, 0.1]];
+const HALO_COLOR = new THREE.Color(1.0, 0.85, 0.3).multiplyScalar(1.7);
+/** Crowd cap outside one door, per lot tier (towers share one lobby crowd). */
+const CROWD_CAP: Record<BarTierId, number> = { floor: 12, tiny: 8, corner: 12, flagship: 16 };
 
 interface Lot {
   slot: DistrictSlot;
@@ -46,6 +51,11 @@ interface Lot {
   signKey: string;
   owned: boolean | null;
   hover: number;
+  /** Glowing outline shown while the lot is vacant and affordable. */
+  halo: THREE.Group;
+  haloMats: THREE.MeshBasicMaterial[];
+  haloLevel: number;
+  buyable: boolean;
 }
 
 export class DistrictScene {
@@ -454,8 +464,11 @@ export class DistrictScene {
     pool.visible = false;
     group.add(flag, pool);
 
+    const { halo, mats: haloMats } = makeHalo(body, w, floorH - 0.1, d);
+    group.add(halo);
+
     this.scene.add(group);
-    this.lots.set(slot.id, { slot, group, body, frontMat, sideMat, sign, sideSign, awning, flag, pool, trim, signKey: '', owned: null, hover: 0 });
+    this.lots.set(slot.id, { slot, group, body, frontMat, sideMat, sign, sideSign, awning, flag, pool, trim, signKey: '', owned: null, hover: 0, halo, haloMats, haloLevel: 0, buyable: false });
     void idx;
   }
 
@@ -552,8 +565,11 @@ export class DistrictScene {
     pool.position.set(0, 0.02, d / 2 + 0.7);
     group.add(pool);
 
+    const { halo, mats: haloMats } = makeHalo(body, w, h, d);
+    group.add(halo);
+
     this.scene.add(group);
-    this.lots.set(slot.id, { slot, group, body, frontMat, sideMat, sign, sideSign, awning, flag, pool, trim, signKey: '', owned: null, hover: 0 });
+    this.lots.set(slot.id, { slot, group, body, frontMat, sideMat, sign, sideSign, awning, flag, pool, trim, signKey: '', owned: null, hover: 0, halo, haloMats, haloLevel: 0, buyable: false });
     void seed;
   }
 
@@ -586,6 +602,7 @@ export class DistrictScene {
         else lot.trim.color.set(0x2a2034);
       }
       const tier = BAR_TIERS[lot.slot.tier];
+      lot.buyable = !owned && state.cash >= tier.purchasePrice;
       const key = owned ? `o:${bar.name}` : `v:${tier.purchasePrice}`;
       if (key !== lot.signKey) {
         lot.signKey = key;
@@ -603,19 +620,62 @@ export class DistrictScene {
         }
       }
     }
-    const crowdKey = state.barOrder.join(',');
+    const crowds = this.crowdSpecs(state);
+    const crowdKey = crowds.map((c) => `${c.id}:${c.size}`).join(',');
     if (crowdKey !== this.crowdKey) {
       this.crowdKey = crowdKey;
-      this.street.syncCrowds(
-        state.barOrder.flatMap((id) => {
-          const slot = DISTRICT_SLOTS.find((s) => s.id === id);
-          if (!slot || slot.tier === 'floor') return []; // upstairs bars: no crowd on the pavement
-          const d = LOT_SIZE[slot.tier][2];
-          // Flagships face the avenue, so keep their crowd tight to the door, clear of traffic.
-          return [{ id, x: slot.x, doorZ: slot.z + d / 2 + (slot.tier === 'flagship' ? 0.22 : 0.5) }];
-        }),
-      );
+      this.street.syncCrowds(crowds);
     }
+  }
+
+  /**
+   * People gather at the door of every bar that opens tonight (your bar, or one with staff): a couple
+   * of regulars at first, a crowd spilling along the facade once the bar is popular (hype).
+   * Upstairs bars share their tower's lobby door.
+   */
+  private crowdSpecs(state: GameState): CrowdSpec[] {
+    const specs: CrowdSpec[] = [];
+    const towers = new Map<string, { slot: DistrictSlot; size: number }>();
+    for (const id of state.barOrder) {
+      const bar = state.bars[id];
+      const slot = DISTRICT_SLOTS.find((s) => s.id === id);
+      if (!bar || !slot) continue;
+      const open = id === state.playerBarId || bar.staffIds.length > 0;
+      if (!open) continue;
+      if (slot.tier === 'floor') {
+        const key = slot.building ?? slot.id;
+        const t = towers.get(key) ?? { slot, size: 0 };
+        t.size += 1 + Math.round(bar.hype * 6);
+        towers.set(key, t);
+        continue;
+      }
+      const [w, , d] = LOT_SIZE[slot.tier];
+      const flagship = slot.tier === 'flagship';
+      specs.push({
+        id,
+        x: slot.x,
+        // Flagships face the avenue, so keep their crowd tight to the door, clear of traffic.
+        z: slot.z + d / 2 + (flagship ? 0.08 : 0.35),
+        nx: 0,
+        nz: 1,
+        halfWidth: w * 0.45,
+        maxRanks: flagship ? 2 : 4,
+        size: Math.min(CROWD_CAP[slot.tier], 2 + Math.round(bar.hype * 14)),
+      });
+    }
+    for (const [key, t] of towers) {
+      specs.push({
+        id: `tower:${key}`,
+        x: t.slot.x + TOWER.w / 2 + 0.3,
+        z: t.slot.z - 0.4,
+        nx: 1,
+        nz: 0,
+        halfWidth: 1.1,
+        maxRanks: 3,
+        size: Math.min(CROWD_CAP.floor, t.size),
+      });
+    }
+    return specs;
   }
 
   // ------------------------------------------------------------------ input
@@ -681,6 +741,14 @@ export class DistrictScene {
       const base = lot.owned ? LIT_OWNED : LIT_VACANT;
       lot.frontMat.emissiveIntensity = base + lot.hover * 0.35;
       lot.sideMat.emissiveIntensity = base + lot.hover * 0.25;
+      // Affordable vacant lots breathe a golden outline halo (brighter on hover).
+      lot.haloLevel += ((lot.buyable ? 1 : 0) - lot.haloLevel) * k;
+      lot.halo.visible = lot.haloLevel > 0.01;
+      if (lot.halo.visible) {
+        const pulse = 0.7 + Math.sin(this.time * 3.2 + lot.slot.x * 0.7) * 0.3;
+        const level = lot.haloLevel * (pulse + lot.hover * 0.4);
+        lot.haloMats.forEach((m, i) => (m.opacity = HALO_SHELLS[i][1] * level));
+      }
       if (lot.flag.visible) {
         lot.flag.children.forEach((c, i) => {
           if (i === 0) return;
@@ -732,6 +800,32 @@ export class DistrictScene {
 }
 
 // ------------------------------------------------------------------ helpers
+
+/**
+ * Outline halo: nested back-face shells a little bigger than the lot body. Only the rim around the
+ * silhouette shows (the body hides the rest), and additive HDR colour makes the bloom pass glow it.
+ */
+function makeHalo(body: THREE.Mesh, w: number, h: number, d: number): { halo: THREE.Group; mats: THREE.MeshBasicMaterial[] } {
+  const halo = new THREE.Group();
+  halo.position.copy(body.position);
+  halo.visible = false;
+  const mats = HALO_SHELLS.map(([pad]) => {
+    const mat = new THREE.MeshBasicMaterial({
+      color: HALO_COLOR,
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(w + pad * 2, h + pad * 2, d + pad * 2), mat);
+    shell.raycast = () => {}; // never steal clicks from the lot itself
+    halo.add(shell);
+    return mat;
+  });
+  return { halo, mats };
+}
 
 function neonMaterial(map: THREE.Texture | null): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({ map, transparent: true, toneMapped: false, color: new THREE.Color(1.8, 1.8, 1.8) });

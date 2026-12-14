@@ -66,7 +66,12 @@ export interface BarNightStats {
   revenue: number;
   tips: number;
   wages: number;
-  spoiled: Inventory;
+  /** Units of each item sold tonight. */
+  sold: Inventory;
+  /** Unsold stock thrown out at close (nothing carries over to the next day). */
+  wasted: Inventory;
+  /** What that wasted stock cost to buy. */
+  wastedCost: number;
   /** No player and no staff: the bar stayed dark tonight. */
   closed: boolean;
   karaokeSessions: number;
@@ -105,6 +110,8 @@ export interface NightReport {
   net: number;
   bestCombo: number;
   feverCount: number;
+  /** Purchase cost of all stock thrown out at close. */
+  totalWastedCost: number;
 }
 
 export interface RentReport {
@@ -164,7 +171,7 @@ export function fail<T = undefined>(error: string): ActionResult<T> {
 }
 
 export function emptyBarStats(): BarNightStats {
-  return { served: 0, servedByStaff: 0, failed: 0, walkouts: 0, turnedAway: 0, leftAtClose: 0, revenue: 0, tips: 0, wages: 0, spoiled: {}, closed: false, karaokeSessions: 0, asked: {} };
+  return { served: 0, servedByStaff: 0, failed: 0, walkouts: 0, turnedAway: 0, leftAtClose: 0, revenue: 0, tips: 0, wages: 0, sold: {}, wasted: {}, wastedCost: 0, closed: false, karaokeSessions: 0, asked: {} };
 }
 
 export function createInitialState(seed: number): GameState {

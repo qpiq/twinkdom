@@ -329,6 +329,8 @@ export function serveCustomer(
   state.cash += revenue + tip;
   state.lifetimeEarnings += revenue + tip;
   const stats = night.stats[barId];
+  stats.sold[drinkId] = (stats.sold[drinkId] ?? 0) + 1;
+  if (snack !== null) stats.sold[snack] = (stats.sold[snack] ?? 0) + 1;
   stats.served += 1;
   if (by === 'staff') stats.servedByStaff += 1;
   stats.revenue += revenue;
@@ -431,7 +433,7 @@ export function stepNight(ctx: SimContext, dt: number): boolean {
 
 // ---------------------------------------------------------------- close
 
-/** Close all bars: pay wages, spoil snacks, decay hype, build the report. Clears state.night. */
+/** Close all bars: pay wages, throw out every unsold drink and snack, decay hype, build the report. Clears state.night. */
 export function closeNight(ctx: SimContext): NightReport {
   const { state } = ctx;
   const night = state.night;
@@ -449,6 +451,7 @@ export function closeNight(ctx: SimContext): NightReport {
     net: 0,
     bestCombo: state.bestCombo,
     feverCount: night.feverCount,
+    totalWastedCost: 0,
   };
 
   for (const barId of state.barOrder) {
@@ -460,15 +463,17 @@ export function closeNight(ctx: SimContext): NightReport {
       stats.wages += staff.nightlyWage;
     }
 
+    // Nothing carries over: whatever didn't sell tonight is wasted, and tomorrow starts from zero.
     for (const key of Object.keys(bar.inventory)) {
-      if (!isItemId(key) || !ITEMS[key].perishable) continue;
+      if (!isItemId(key)) continue;
       const qty = bar.inventory[key] ?? 0;
-      const lost = Math.floor(qty * BALANCE.snackSpoilageRate);
-      if (lost > 0) {
-        bar.inventory[key] = qty - lost;
-        stats.spoiled[key] = lost;
+      if (qty > 0) {
+        stats.wasted[key] = qty;
+        stats.wastedCost += qty * ITEMS[key].unitCost;
       }
     }
+    bar.inventory = {};
+    report.totalWastedCost += stats.wastedCost;
 
     bar.hype *= BALANCE.hypeOvernightRetention;
 

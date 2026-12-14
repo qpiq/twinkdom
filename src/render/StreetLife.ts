@@ -1,6 +1,6 @@
 /**
  * Night street life for the district map: low-poly pedestrians strolling the sidewalks and alley,
- * small chatting crowds outside the player's bars, and the occasional car / taxi on the avenue.
+ * crowds outside the player's open bars (bigger the more popular the bar), and the occasional car / taxi on the avenue.
  * Purely cosmetic; uses its own RNG so it never touches the sim's seeded stream.
  */
 import * as THREE from 'three';
@@ -62,7 +62,7 @@ interface Figure {
   sway: number;
 }
 
-const MAX_FIGURES = 96;
+const MAX_FIGURES = 192;
 /** Simplified figure: sphere head on an inverted-pyramid body, plus a contact shadow. */
 const PARTS = ['body', 'head', 'blob'] as const;
 /** Overall figure size relative to the original 0.9-unit-tall pedestrians. */
@@ -80,6 +80,20 @@ interface Walker extends Figure {
   side: number;
   phase: number;
   pause: number;
+}
+
+/** A crowd outside one door. (x, z) is the spot in front of the door; (nx, nz) points away from the building. */
+export interface CrowdSpec {
+  id: string;
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+  /** How far the crowd may spread along the facade either side of the door. */
+  halfWidth: number;
+  /** Ranks of people out from the door (keep low where traffic passes). */
+  maxRanks: number;
+  size: number;
 }
 
 interface Idler extends Figure {
@@ -223,30 +237,50 @@ export class StreetLife {
 
   // ------------------------------------------------------------------ crowds outside owned bars
 
-  /** Keep a small chatting group outside every owned bar's door. */
-  syncCrowds(owned: readonly { id: string; x: number; doorZ: number }[]): void {
-    const ids = new Set(owned.map((o) => o.id));
+  /**
+   * Keep a crowd gathered outside every open bar's door: a couple of regulars when it's quiet,
+   * a packed queue spilling along the facade when the bar is popular. Figures already standing
+   * keep their spot; the crowd only grows or thins at the back.
+   */
+  syncCrowds(crowds: readonly CrowdSpec[]): void {
+    const ids = new Set(crowds.map((c) => c.id));
     for (const [id, list] of this.idlers) {
       if (ids.has(id)) continue;
       for (const f of list) this.releaseFigure(f);
       this.idlers.delete(id);
     }
-    for (const o of owned) {
-      if (this.idlers.has(o.id)) continue;
-      const n = this.rng.int(2, 3);
-      const list: Idler[] = [];
-      const cx = o.x + this.rng.range(-0.6, 0.6);
-      for (let i = 0; i < n; i++) {
-        const f = this.makeFigure();
-        const a = (i / n) * Math.PI * 2 + this.rng.range(-0.3, 0.3);
-        f.x = cx + Math.cos(a) * 0.26;
-        f.z = o.doorZ + Math.sin(a) * 0.12;
-        // Face the middle of the group.
-        f.rotY = Math.atan2(cx - f.x, o.doorZ - f.z);
-        list.push({ ...f, phase: this.rng.range(0, Math.PI * 2) });
+    for (const c of crowds) {
+      const list = this.idlers.get(c.id) ?? [];
+      while (list.length > c.size) {
+        const f = list.pop();
+        if (f) this.releaseFigure(f);
       }
-      this.idlers.set(o.id, list);
+      while (list.length < c.size && this.free.length > 0) list.push(this.placeIdler(c, list.length));
+      this.idlers.set(c.id, list);
     }
+  }
+
+  /** Spot `i` in a crowd: rank after rank out from the door, each rank spread along the facade. */
+  private placeIdler(c: CrowdSpec, i: number): Idler {
+    const f = this.makeFigure();
+    const r = this.rng;
+    // Tangent along the facade (perpendicular to the outward normal).
+    const tx = -c.nz;
+    const tz = c.nx;
+    const perRank = Math.max(2, Math.floor((c.halfWidth * 2) / 0.3));
+    const rank = Math.min(Math.floor(i / perRank), c.maxRanks - 1);
+    const k = i % perRank;
+    // Fill from the door outward to both sides: 0, +1, -1, +2, -2 ...
+    const slot = k === 0 ? 0 : Math.ceil(k / 2) * (k % 2 ? 1 : -1);
+    const u = THREE.MathUtils.clamp(slot * 0.3 + (rank % 2) * 0.15 + r.range(-0.07, 0.07), -c.halfWidth, c.halfWidth);
+    const v = 0.05 + rank * 0.27 + r.range(-0.05, 0.05);
+    f.x = c.x + tx * u + c.nx * v;
+    f.z = c.z + tz * u + c.nz * v;
+    // Most face the door; some turn to chat with a neighbour.
+    const toDoorX = c.x - f.x - c.nx * 0.6;
+    const toDoorZ = c.z - f.z - c.nz * 0.6;
+    f.rotY = Math.atan2(toDoorX, toDoorZ) + (r.chance(0.35) ? r.range(-1.6, 1.6) : r.range(-0.3, 0.3));
+    return { ...f, phase: r.range(0, Math.PI * 2) };
   }
 
   // ------------------------------------------------------------------ cars

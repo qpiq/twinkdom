@@ -91,11 +91,11 @@ test('night: correct serve pays, wrong serve resets combo, 5-streak triggers Rai
   expect(r.invalid.ok).toBe(false);
 });
 
-test('night: out-of-stock serve earns nothing (no restock across nights)', async ({ page }) => {
+test('night: out-of-stock serve earns nothing (unsold stock is wasted at close)', async ({ page }) => {
   await boot(page);
   const r = await page.evaluate(() => {
     const g = window.__GAME__!;
-    // One small opening order, then never again: stock must run out because nothing refills it.
+    // One small opening order, then never again: stock must run out (leftovers are thrown out at close).
     for (const id of ['beer', 'chuhai']) g.restock('lot-01', id, 12);
     for (const id of ['edamame', 'chips']) g.restock('lot-01', id, 6);
     const served: number[] = [];
@@ -173,7 +173,8 @@ test('karaoke: guests without a machine walk out; with one they pay the session 
   const r = await page.evaluate(() => {
     const g = window.__GAME__!;
     g.setCash(2_000_000);
-    for (const id of ['beer', 'chuhai', 'sake', 'edamame', 'chips']) g.restock('lot-01', id, 200);
+    const restockAll = () => { for (const id of ['beer', 'chuhai', 'sake', 'edamame', 'chips']) g.restock('lot-01', id, 200); };
+    restockAll();
     // Night 1: no machine. Any karaoke-seeker leaves without being served.
     g.startNight();
     let sawSeeker = false;
@@ -187,6 +188,7 @@ test('karaoke: guests without a machine walk out; with one they pay the session 
     // Later nights: serve the first karaoke order we see.
     let served: { revenue: number; busy: number } | null = null;
     for (let night = 0; night < 6 && !served; night++) {
+      restockAll(); // shelves start empty every day
       g.startNight();
       for (let i = 0; i < 240 && !served && g.getState().phase === 'NIGHT'; i++) {
         g.tick(0.25);
@@ -278,20 +280,23 @@ test('deterministic: same seed, same customers', async ({ page }) => {
   expect(a).toEqual(b);
 });
 
-test('new game starts with empty shelves; stock never refills between days', async ({ page }) => {
+test('new game starts with empty shelves; unsold stock is wasted at close', async ({ page }) => {
   await boot(page);
   const r = await page.evaluate(() => {
     const g = window.__GAME__!;
     const start = { ...g.snapshot().bars['lot-01'].inventory };
     g.restock('lot-01', 'beer', 5);
+    g.restock('lot-01', 'edamame', 50);
     g.startNight();
     g.endNight();
     const afterNight = { ...g.snapshot().bars['lot-01'].inventory };
-    return { start, afterNight, phase: g.getState().phase };
+    const report = g.getState().lastNightReport!;
+    return { start, afterNight, wasted: report.bars[0].wasted, wastedCost: report.totalWastedCost };
   });
   expect(Object.values(r.start).reduce((a, b) => a + (b ?? 0), 0)).toBe(0);
-  expect(r.afterNight.beer ?? 0).toBeLessThanOrEqual(5);
-  expect(r.afterNight.chuhai ?? 0).toBe(0);
+  expect(Object.values(r.afterNight).reduce((a, b) => a + (b ?? 0), 0)).toBe(0);
+  expect(r.wasted.edamame).toBe(50); // no customers were served
+  expect(r.wastedCost).toBeGreaterThan(0);
 });
 
 test('bartender names: featured names show up, never duplicated in roster + pool', async ({ page }) => {
@@ -385,4 +390,26 @@ test('tips: a higher combo makes a tip more likely; Rainbow Fever always tips', 
   expect(r.high.n).toBeGreaterThan(10);
   expect(rate(r.high)).toBeGreaterThan(rate(r.low) + 0.25);
   expect(rate(r.fever)).toBe(1);
+});
+
+test('night report: per-item sold + thrown out adds up to what was stocked', async ({ page }) => {
+  await boot(page);
+  const r = await page.evaluate(() => {
+    const g = window.__GAME__!;
+    const stocked: Record<string, number> = { beer: 6, chuhai: 6, sake: 6, edamame: 4, chips: 4 };
+    for (const [id, n] of Object.entries(stocked)) g.restock('lot-01', id, n);
+    g.startNight();
+    for (let i = 0; i < 400 && g.getState().phase === 'NIGHT'; i++) {
+      g.tick(0.25);
+      for (const c of g.getCustomers('lot-01')) if (!c.order.karaoke) g.serveCustomer('lot-01', c.id, c.order.drinkId, c.order.snackId);
+    }
+    if (g.getState().phase === 'NIGHT') g.endNight();
+    const bar = g.getState().lastNightReport!.bars[0];
+    return { stocked, sold: bar.sold, wasted: bar.wasted };
+  });
+  const soldTotal = Object.values(r.sold).reduce((a, b) => a + (b ?? 0), 0);
+  expect(soldTotal).toBeGreaterThan(0);
+  for (const [id, n] of Object.entries(r.stocked)) {
+    expect(((r.sold as Record<string, number>)[id] ?? 0) + ((r.wasted as Record<string, number>)[id] ?? 0)).toBe(n);
+  }
 });

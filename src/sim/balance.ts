@@ -40,8 +40,6 @@ export const BALANCE = {
   hypeSpawnBoost: 0.6,
   charmArchetypeBoost: 0.3,
 
-  /** Fraction of each perishable (snack) stack lost overnight, floored. */
-  snackSpoilageRate: 0.2,
   maxRestockPerOrder: 500,
 
   /** Staff wait this long before grabbing a new customer, so the player can react first. */

@@ -559,3 +559,26 @@ body.fever .fever-frame { opacity: 1; animation: fever-spin 1.2s linear infinite
 .tray-status .unstocked-msg { color: #ffd27a; }
 .asked-line { margin: 10px 0 0; padding: 8px 12px; border-radius: 12px; background: #fff3d6; color: #8a5600; font-size: 13px; text-align: left; }
 .stock-alert .asked-line { margin: 6px 0 0; padding: 0; background: none; }
+
+/* ---------- Stock + staff sheet: 90% of the screen height, top bar (cash) still visible above it ---------- */
+.drawer.tall { height: 90vh; height: 90dvh; }
+.drawer.tall .drawer-body { overscroll-behavior: contain; }
+.waste-note { margin: 4px 0 6px; padding: 7px 12px; border-radius: 12px; background: #ffeef2; color: #a02048; font-size: 12.5px; font-weight: 600; }
+.wasted-line { margin: 8px 0 0; padding: 8px 12px; border-radius: 12px; background: #ffeef2; color: #a02048; font-size: 13px; text-align: left; }
+.stock-view .karaoke-card { margin-bottom: 8px; }
+@media (max-width: 640px) {
+  .karaoke-card { flex-wrap: wrap; }
+}
+
+/* ---------- Night wrap-up: sold vs thrown out ---------- */
+.sold-wasted { margin-top: 12px; text-align: left; }
+.sold-wasted h3 { margin: 0 0 4px; font-size: 14px; }
+.sw-table td { vertical-align: middle; }
+.sw-table td:first-child { display: flex; align-items: center; gap: 6px; }
+.sw-table td small { display: block; font-size: 10.5px; font-weight: 600; color: var(--ink-soft); }
+.sw-table tfoot td { font-weight: 900; border-top: 2px solid #f0c8ee; }
+.sw-icon { width: 22px; height: 22px; flex: none; }
+.sw-sold { color: #18804a; }
+.sw-wasted { color: #c0204a; }
+.sw-wasted small { color: #c0204a !important; }
+.sw-clean { margin: 8px 0 0; padding: 8px 12px; border-radius: 12px; background: #e4f8ec; color: #18804a; font-size: 13px; font-weight: 700; }

@@ -33,6 +33,11 @@ export class Stage {
   private readonly tmp = new THREE.Vector3();
   private readonly box = new THREE.Box2();
   private drag: { x: number; y: number; moved: boolean; id: number } | null = null;
+  /** Touch points on the canvas, for two-finger pinch zoom on the district map. */
+  private readonly touches = new Map<number, { x: number; y: number }>();
+  private pinchDist = 0;
+  /** A pinch ended this gesture: swallow the lift-off so it doesn't count as a tap on a lot. */
+  private pinched = false;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -83,11 +88,43 @@ export class Stage {
 
   private bindInput(): void {
     const c = this.canvas;
+    const pinchSpan = (): number => {
+      const [a, b] = [...this.touches.values()];
+      return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+    };
+    const dropTouch = (e: PointerEvent): void => {
+      this.touches.delete(e.pointerId);
+      if (this.touches.size < 2) this.pinchDist = 0;
+      if (this.touches.size === 0) this.pinched = false;
+    };
     c.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'mouse') {
+        this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.touches.size === 2 && this.mode === 'district') {
+          // Second finger down: switch from panning to pinching.
+          this.pinchDist = pinchSpan();
+          this.pinched = true;
+          this.drag = null;
+          return;
+        }
+      }
+      if (this.pinched) return;
       this.drag = { x: e.clientX, y: e.clientY, moved: false, id: e.pointerId };
     });
     c.addEventListener('pointermove', (e) => {
       const rect = c.getBoundingClientRect();
+      const touch = this.touches.get(e.pointerId);
+      if (touch) {
+        touch.x = e.clientX;
+        touch.y = e.clientY;
+      }
+      if (this.mode === 'district' && this.touches.size >= 2) {
+        const span = pinchSpan();
+        if (this.pinchDist > 0 && span > 0) this.district.zoomBy(span / this.pinchDist);
+        this.pinchDist = span;
+        return;
+      }
+      if (this.pinched) return;
       if (this.mode === 'district') {
         if (this.drag && this.drag.id === e.pointerId && (e.buttons & 1 || e.pointerType !== 'mouse')) {
           const dx = e.clientX - this.drag.x;
@@ -109,8 +146,10 @@ export class Stage {
     c.addEventListener('pointerup', (e) => {
       const rect = c.getBoundingClientRect();
       const wasDrag = this.drag?.moved ?? false;
+      const wasPinch = this.pinched;
+      dropTouch(e);
       this.drag = null;
-      if (wasDrag) return;
+      if (wasDrag || wasPinch) return;
       if (this.mode === 'district') {
         const slot = this.district.pick(e.clientX, e.clientY, rect);
         this.selectedLot = slot;
@@ -121,9 +160,14 @@ export class Stage {
         if (id) this.onCustomerClick?.(id);
       }
     });
-    c.addEventListener('pointerleave', () => {
+    c.addEventListener('pointercancel', (e) => {
+      dropTouch(e);
+      this.drag = null;
+    });
+    c.addEventListener('pointerleave', (e) => {
       this.district.hovered = null;
       this.drag = null;
+      if (e.pointerType !== 'mouse') dropTouch(e);
     });
     c.addEventListener(
       'wheel',
